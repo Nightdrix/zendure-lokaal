@@ -7,13 +7,13 @@ Werkt direct samen met de **planner van [Energienerds.nl](https://energienerds.n
 Gemaakt voor de **SolarFlow 3000 Mix AC+**. Omdat de lokale API (zenSDK) hetzelfde is, zou hij ook moeten werken met
 de SolarFlow 4000 Mix, 2400 AC / AC+ / Pro, 1600 AC+ en 800 Pro / Plus.
 
-> 🧪 **Testversie.** Alles is getest in een testopstelling met een **gesimuleerde** SolarFlow 3000 Mix AC+ en P1-meter
-> (54 automatische tests en een echte Home Assistant). Met een **echte batterij is hij nog niet getest.**
-> Probeer je hem uit? Kijk de eerste keer even mee, en laat je ervaring achter via
+> ✅ **Getest met een echte batterij.** Zendure Lokaal draait in de praktijk op een **SolarFlow 3000 Mix AC+**, samen
+> met het Energienerds-dashboard (de planner). Daarnaast zijn er 54 automatische tests met een gesimuleerde batterij.
+> De andere modellen hierboven zijn nog niet met een echte batterij getest. Heb je er een? Laat je ervaring achter via
 > [Issues](https://github.com/Nightdrix/zendure-lokaal/issues).
 
-![Voorbeeld-dashboard (testopstelling)](images/07-dashboard.png)
-<sub>*Voorbeeld-dashboard in de testopstelling met een gesimuleerde batterij. Meer schermen staan onder [Zo ziet het eruit](#zo-ziet-het-eruit).*</sub>
+![Voorbeeld-dashboard](images/07-dashboard.png)
+<sub>*Voorbeeld-dashboard. De schermafbeeldingen komen uit een testopstelling met een gesimuleerde batterij. Meer schermen staan onder [Zo ziet het eruit](#zo-ziet-het-eruit).*</sub>
 
 ## Waarom dit pakket?
 
@@ -58,9 +58,9 @@ Dit pakket voegt daar vooral **gebruiksgemak** aan toe: alles in één integrati
 
 ## Zo ziet het eruit
 
-> ⚠️ Alle schermafbeeldingen hieronder komen uit een **testopstelling**: een echte Home Assistant met een
+> ℹ️ De schermafbeeldingen hieronder komen uit een **testopstelling**: een echte Home Assistant met een
 > **gesimuleerde** SolarFlow 3000 Mix AC+ en P1-meter. Daardoor zie je bijvoorbeeld `127.0.0.1:8080` als adres
-> en `HOA3MIX0000TEST` als serienummer. **Met een echte batterij is het pakket nog niet getest.**
+> en `HOA3MIX0000TEST` als serienummer. Bij jou staan daar het IP-adres en serienummer van je eigen batterij.
 
 **Stap 1 – Batterij koppelen.** Laat het veld leeg om automatisch te zoeken, of vul het IP-adres in.
 
