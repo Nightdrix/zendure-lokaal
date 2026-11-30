@@ -1,4 +1,4 @@
-"""Keuzemenu's: Bedrijfsmodus en AC-modus."""
+"""Keuzemenu's: Bedrijfsmodus, Regelsnelheid en AC-modus."""
 
 from __future__ import annotations
 
@@ -8,7 +8,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.restore_state import RestoreEntity
 
-from .const import AC_MODE_VALUES, AC_MODES, OPERATION_MODES
+from .const import AC_MODE_VALUES, AC_MODES, CONTROL_SPEEDS, DEFAULT_CONTROL_SPEED, OPERATION_MODES
 from .coordinator import ZendureConfigEntry, ZendureCoordinator
 from .entity import ZendureEntity
 
@@ -21,7 +21,7 @@ async def async_setup_entry(
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
     coordinator = entry.runtime_data
-    async_add_entities([OperationSelect(coordinator), AcModeSelect(coordinator)])
+    async_add_entities([OperationSelect(coordinator), ControlSpeedSelect(coordinator), AcModeSelect(coordinator)])
 
 
 class OperationSelect(ZendureEntity, SelectEntity, RestoreEntity):
@@ -50,6 +50,32 @@ class OperationSelect(ZendureEntity, SelectEntity, RestoreEntity):
 
     async def async_select_option(self, option: str) -> None:
         await self.coordinator.async_set_operation(option)
+        self.async_write_ha_state()
+
+
+class ControlSpeedSelect(ZendureEntity, SelectEntity, RestoreEntity):
+    """Regelsnelheid: hoe snel nul op de meter bijstuurt (rustig = geen pendelen)."""
+
+    _attr_options = CONTROL_SPEEDS
+    _attr_entity_category = EntityCategory.CONFIG
+    _attr_icon = "mdi:speedometer"
+
+    def __init__(self, coordinator: ZendureCoordinator) -> None:
+        super().__init__(coordinator, "control_speed")
+
+    async def async_added_to_hass(self) -> None:
+        await super().async_added_to_hass()
+        speed = DEFAULT_CONTROL_SPEED
+        if (last := await self.async_get_last_state()) is not None and last.state in CONTROL_SPEEDS:
+            speed = last.state
+        await self.coordinator.async_set_control_speed(speed)
+
+    @property
+    def current_option(self) -> str | None:
+        return self.coordinator.control_speed
+
+    async def async_select_option(self, option: str) -> None:
+        await self.coordinator.async_set_control_speed(option)
         self.async_write_ha_state()
 
 

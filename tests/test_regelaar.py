@@ -11,11 +11,18 @@ from custom_components.zendure_lokaal.const import (
     MODE_SMART_CHARGING,
     MODE_SMART_DISCHARGING,
     MODE_STORE_SOLAR,
+    SPEED_CALM,
+    SPEED_DIRECT,
+    SPEED_FAST,
+    SPEED_NORMAL,
 )
 from custom_components.zendure_lokaal.regelaar import (
+    REGELPROFIELEN,
     Meting,
     RegelInstellingen,
+    afvlakken,
     bereken_doel,
+    grenzen,
     huidige_opdracht,
     moet_schrijven,
     opdracht,
@@ -138,3 +145,104 @@ class TestOpdrachten:
         assert not moet_schrijven(0, 2, 0, 0, 0)
         assert moet_schrijven(0, 1, 300, 0, 1)
         assert not moet_schrijven(-700, 1, 695, 0, 1)
+
+
+NORMAAL = REGELPROFIELEN[SPEED_NORMAL]
+DIRECT = REGELPROFIELEN[SPEED_DIRECT]
+VRIJ = {"laag": -2400, "hoog": 2400}
+
+
+class TestAfvlakken:
+    def test_stuurt_een_deel_bij(self) -> None:
+        assert afvlakken(1000, 0, NORMAAL, **VRIJ) == 400
+        assert afvlakken(200, 1000, NORMAAL, **VRIJ) == 680
+
+    def test_stabiel_dan_alles_ineens(self) -> None:
+        # Lang niets veranderd (bv. waterkoker gaat aan): meteen het hele verschil.
+        assert afvlakken(1000, 0, NORMAAL, stabiel=True, **VRIJ) == 1000
+
+    def test_kleine_verschillen_laten_liggen(self) -> None:
+        assert afvlakken(510, 490, NORMAAL, **VRIJ) == 490
+        assert afvlakken(-700, -680, NORMAAL, **VRIJ) == -680
+
+    def test_eerst_stoppen_bij_wisselen_van_richting(self) -> None:
+        assert afvlakken(-800, 500, NORMAAL, **VRIJ) == 0
+        assert afvlakken(600, -900, NORMAAL, stabiel=True, **VRIJ) == 0
+
+    def test_net_gestopt_andere_kant_op_wacht_even(self) -> None:
+        # net gestopt met ontladen (+1): laden (-1) mag nog even niet
+        assert afvlakken(-800, 0, NORMAAL, geblokkeerd=-1, **VRIJ) == 0
+        # dezelfde kant op mag wel meteen weer
+        assert afvlakken(800, 0, NORMAAL, geblokkeerd=-1, **VRIJ) == 320
+
+    def test_stoppen_als_hij_bijna_stil_staat(self) -> None:
+        assert afvlakken(0, 40, NORMAAL, **VRIJ) == 0
+        assert afvlakken(0, 80, NORMAAL, **VRIJ) == 0  # 80 -> 48: dan meteen 0
+        assert afvlakken(0, 1000, NORMAAL, **VRIJ) == 600
+
+    def test_buiten_de_grenzen_van_de_modus_meteen(self) -> None:
+        # Slim ontladen gekozen terwijl hij nog laadt: laden direct stoppen.
+        assert afvlakken(0, -1000, NORMAAL, laag=0, hoog=2400) == 0
+        # Maximum verlaagd: direct omlaag, niet geleidelijk.
+        assert afvlakken(800, 2000, NORMAAL, laag=-800, hoog=800) == 800
+
+    @pytest.mark.parametrize(("gewenst", "huidig"), [(1000, 0), (-800, 500), (0, 40), (490, 500), (-1450, -1000)])
+    def test_direct_is_het_oude_gedrag(self, gewenst: int, huidig: int) -> None:
+        assert afvlakken(gewenst, huidig, DIRECT, **VRIJ) == gewenst
+
+    def test_grenzen(self) -> None:
+        m = Meting(p1=0, ac_flow=0)
+        assert grenzen(MODE_SMART, m, S) == (-2400, 2400)
+        assert grenzen(MODE_SMART_DISCHARGING, m, S) == (0, 2400)
+        assert grenzen(MODE_STORE_SOLAR, m, S) == (-2400, 0)
+        assert grenzen(MODE_SMART_CHARGING, Meting(p1=0, ac_flow=0, solar=300), S) == (-2400, 300)
+        assert grenzen(MODE_SMART, Meting(p1=0, ac_flow=0, full=True), S) == (0, 2400)
+        assert grenzen(MODE_SMART, Meting(p1=0, ac_flow=0, empty=True, solar=250), S) == (-2400, 250)
+
+
+def gesloten_lus(snelheid: str, last: float = 1500, cycli: int = 40) -> tuple[list[float], int]:
+    """Batterij reageert pas een ronde later en zijn rapport loopt nog een ronde achter.
+
+    Geeft de P1-waarden en het aantal keer dat de batterij van richting wisselde.
+    """
+    profiel = REGELPROFIELEN[snelheid]
+    opdracht_nu = 0
+    werkelijk = 0.0  # wat de batterij nu echt doet
+    gerapporteerd = 0.0  # wat zijn rapport zegt (loopt achter)
+    net: list[float] = []
+    wissels, richting = 0, 0
+    for ronde in range(cycli):
+        p1 = last - werkelijk
+        m = Meting(p1=p1, ac_flow=gerapporteerd, current=opdracht_nu)
+        laag, hoog = grenzen(MODE_SMART, m, S)
+        nieuw = afvlakken(
+            bereken_doel(MODE_SMART, m, S), opdracht_nu, profiel, laag=laag, hoog=hoog, stabiel=ronde == 0
+        )
+        nieuwe_richting = (nieuw > 0) - (nieuw < 0)
+        if nieuwe_richting and richting and nieuwe_richting != richting:
+            wissels += 1
+        richting = nieuwe_richting or richting
+        gerapporteerd, werkelijk, opdracht_nu = werkelijk, opdracht_nu, nieuw
+        net.append(p1)
+    return net, wissels
+
+
+class TestPendelen:
+    """Het probleem uit de praktijk: 'de regeling staat eindeloos te hunten'."""
+
+    def test_oude_regeling_pendelt_bij_trage_batterij(self) -> None:
+        net, wissels = gesloten_lus(SPEED_DIRECT)
+        assert wissels >= 5, net
+        assert max(net[-10:]) - min(net[-10:]) > 1000, net
+
+    @pytest.mark.parametrize("snelheid", [SPEED_CALM, SPEED_NORMAL])
+    def test_rustig_en_normaal_komen_tot_rust(self, snelheid: str) -> None:
+        net, wissels = gesloten_lus(snelheid)
+        assert wissels == 0, net
+        assert min(net) >= -50, net  # nooit noemenswaardig accustroom het net op
+        assert all(0 <= p <= 60 for p in net[-10:]), net
+
+    def test_snel_wisselt_niet_van_richting(self) -> None:
+        net, wissels = gesloten_lus(SPEED_FAST, cycli=80)
+        assert wissels == 0, net
+        assert all(-60 <= p <= 60 for p in net[-10:]), net

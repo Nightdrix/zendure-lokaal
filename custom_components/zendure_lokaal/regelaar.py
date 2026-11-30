@@ -11,6 +11,13 @@ klein piekje aan- en uitspringt, en een marge zorgt dat je nooit per ongeluk
 accu-stroom terug het net op stuurt of net-stroom gebruikt om te laden.
 
 Uitkomst: één getal in watt. Positief = ontladen (naar huis), negatief = laden.
+
+Daarna volgt het afvlakken (zie `afvlakken`): de batterij reageert pas na een paar
+seconden en de P1-meter loopt vaak ook iets achter. Wie dan in één keer het hele
+verschil bijstuurt, schiet door en gaat heen en weer pendelen ("hunten"). Daarom
+sturen we per keer maar een deel van het verschil bij, laten we kleine verschillen
+liggen en wisselen we niet in één klap van laden naar ontladen.
+
 Dit bestand gebruikt bewust geen Home Assistant-code, zodat het los te testen is.
 """
 
@@ -24,10 +31,39 @@ from .const import (
     MODE_SMART_CHARGING,
     MODE_SMART_DISCHARGING,
     MODE_STORE_SOLAR,
+    SPEED_CALM,
+    SPEED_DIRECT,
+    SPEED_FAST,
+    SPEED_NORMAL,
 )
 
 # Kleiner dan dit heeft geen zin: dan gewoon stoppen.
 MIN_POWER = 20
+# Moet de batterij stoppen en staat hij al bijna stil? Dan meteen naar nul.
+STOP_GRENS = 50
+
+
+@dataclass(frozen=True)
+class Regelprofiel:
+    """Hoe snel de regelaar bijstuurt."""
+
+    stap: float  # deel van het verschil dat per keer wordt bijgestuurd (1 = alles ineens)
+    dode_zone: int  # W: kleinere verschillen laten we liggen
+    richting_pauze: float  # s: eerst stilstaan voordat laden <-> ontladen wisselt
+    wachttijd: float  # s: na bijsturen minstens zo lang wachten op een verse meterstand
+    # s: is de laatste bijsturing zo lang geleden, dan staat de batterij stabiel en
+    # mag het hele verschil in één keer (snel reageren op bv. een waterkoker).
+    volle_stap_na: float
+
+
+REGELPROFIELEN: dict[str, Regelprofiel] = {
+    SPEED_CALM: Regelprofiel(stap=0.25, dode_zone=40, richting_pauze=10, wachttijd=4, volle_stap_na=15),
+    SPEED_NORMAL: Regelprofiel(stap=0.4, dode_zone=25, richting_pauze=6, wachttijd=3, volle_stap_na=8),
+    SPEED_FAST: Regelprofiel(stap=0.6, dode_zone=15, richting_pauze=4, wachttijd=2, volle_stap_na=5),
+    # Het oude gedrag (t/m versie 1.0): alles in één keer. Alleen voor een snelle,
+    # strakke meter én een batterij die vlot reageert.
+    SPEED_DIRECT: Regelprofiel(stap=1.0, dode_zone=0, richting_pauze=0, wachttijd=2, volle_stap_na=0),
+}
 
 
 @dataclass(frozen=True)
@@ -141,6 +177,63 @@ def bereken_doel(
         return doel
 
     return 0
+
+
+def grenzen(mode: str, meting: Meting, inst: RegelInstellingen) -> tuple[int, int]:
+    """Tussen welke waarden mag de batterij in deze modus staan (- laden, + ontladen)?
+
+    Staat hij daarbuiten (andere modus gekozen, accu vol of leeg), dan sturen we
+    meteen bij in plaats van geleidelijk.
+    """
+    laden = 0 if meting.full else -inst.max_charge
+    zon = int(min(meting.solar, inst.max_discharge)) if meting.solar >= MIN_POWER else 0
+    ontladen = zon if meting.empty else inst.max_discharge
+    if mode == MODE_SMART_DISCHARGING:
+        return 0, ontladen
+    if mode == MODE_SMART_CHARGING:
+        return laden, zon
+    if mode == MODE_STORE_SOLAR:
+        return laden, 0
+    return laden, ontladen
+
+
+def afvlakken(
+    gewenst: int,
+    huidig: int,
+    profiel: Regelprofiel,
+    *,
+    laag: int,
+    hoog: int,
+    geblokkeerd: int = 0,
+    stabiel: bool = False,
+) -> int:
+    """Stuur maar een deel van het verschil bij, zodat de regeling niet gaat pendelen.
+
+    gewenst:     wat `bereken_doel` nu zou willen (+ ontladen, - laden)
+    huidig:      wat er nu op de batterij staat
+    laag, hoog:  grenzen van de modus (zie `grenzen`)
+    geblokkeerd: richting die nog even niet mag, omdat de batterij net de andere
+                 kant op ging (+1 = ontladen, -1 = laden, 0 = alles mag)
+    stabiel:     de laatste bijsturing is lang geleden (zie `volle_stap_na`), dus de
+                 meting klopt zeker: dan het hele verschil in één keer
+    """
+    huidig = min(max(huidig, laag), hoog)
+    if gewenst * geblokkeerd > 0:
+        gewenst = 0
+    if profiel.richting_pauze > 0 and huidig * gewenst < 0:
+        # Van laden naar ontladen (of andersom): eerst stoppen.
+        return 0
+    if gewenst == 0 and abs(huidig) <= STOP_GRENS:
+        return 0
+    verschil = gewenst - huidig
+    if abs(verschil) <= profiel.dode_zone:
+        return huidig
+    nieuw = huidig + (1.0 if stabiel else profiel.stap) * verschil
+    if gewenst == 0 and abs(nieuw) < STOP_GRENS:
+        return 0
+    if 0 < abs(nieuw) < MIN_POWER:
+        nieuw = MIN_POWER if nieuw > 0 else -MIN_POWER
+    return round(nieuw)
 
 
 def opdracht(doel: int) -> dict[str, int]:

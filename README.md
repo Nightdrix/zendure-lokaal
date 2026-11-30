@@ -8,7 +8,7 @@ Gemaakt voor de **SolarFlow 3000 Mix AC+**. Omdat de lokale API (zenSDK) hetzelf
 de SolarFlow 4000 Mix, 2400 AC / AC+ / Pro, 1600 AC+ en 800 Pro / Plus.
 
 > ✅ **Getest met een echte batterij.** Zendure Lokaal draait in de praktijk op een **SolarFlow 3000 Mix AC+**, samen
-> met het Energienerds-dashboard (de planner). Daarnaast zijn er 54 automatische tests met een gesimuleerde batterij.
+> met het Energienerds-dashboard (de planner). Daarnaast zijn er 78 automatische tests met een gesimuleerde batterij.
 > De andere modellen hierboven zijn nog niet met een echte batterij getest. Heb je er een? Laat je ervaring achter via
 > [Issues](https://github.com/Nightdrix/zendure-lokaal/issues).
 
@@ -27,6 +27,7 @@ plakken: alles gaat via het gewone instelscherm van Home Assistant, met uitleg i
 - **Batterij wordt automatisch gevonden** op je netwerk. Je kunt ook zelf het IP-adres invullen, en dat wordt meteen gecontroleerd.
 - **Eén instelscherm**, met bij elke instelling uitleg en een advieswaarde. De standaardwaarden werken voor de meeste mensen meteen.
 - **Nul op de meter ingebouwd**. Er is geen losse automatisering nodig: de batterij laadt met je zonne-overschot en levert stroom als je huis verbruikt.
+- **Rustige regeling, zelf in te stellen**. Met één keuzelijst (*Regelsnelheid*) bepaal je hoe snel de batterij bijstuurt. Standaard stuurt hij in kleine stapjes bij, zodat hij niet heen en weer gaat pendelen.
 - **Werkt met de Energienerds-planner**. Eén knop koppelt de planner aan je batterij, en daarna stel je per uur in wat de batterij doet.
 - **100% lokaal**: geen Zendure-account en geen cloud, en het werkt ook als het internet even weg is.
 - **Veilig**: de batterij stopt als de slimme meter wegvalt, wordt stilgezet als Home Assistant herstart en gaat in stand-by als hij niets te doen heeft (bespaart ± 19 W).
@@ -108,7 +109,8 @@ een YAML-pakket of een andere Zendure-integratie? Zet dat dan eerst uit:
 
 1. Ga naar **Instellingen → Automatiseringen** en zet automatiseringen die de batterij aansturen uit.
 2. Heb je een YAML-pakket voor je Zendure in de map `packages`? Haal dat bestand weg.
-3. Gebruik je een andere Zendure-integratie? Zet de sturing daarvan uit, of verwijder de integratie.
+3. Gebruik je een andere Zendure-integratie, of iets als Omnibattery? Zet de sturing daarvan uit, of verwijder de integratie.
+   Twee systemen die tegelijk regelen, vechten tegen elkaar: de batterij gaat dan eindeloos heen en weer.
 4. Herstart Home Assistant.
 
 > Tip: kaarten op je dashboard die de oude entiteiten gebruikten, vervang je door de planner-kaart (stap 3).
@@ -239,6 +241,37 @@ Ga naar **Instellingen → Apparaten & diensten → Zendure Lokaal → Configure
 | Bijsturen elke | 5 s | Hoe vaak de batterij wordt bijgestuurd |
 | Capaciteit | 0 | 0 = automatisch; alleen invullen als de sensor *Capaciteit* niet klopt |
 
+### Regelsnelheid (tegen pendelen)
+
+Pendelt de batterij, dus schiet het vermogen steeds heen en weer of wisselt hij telkens tussen laden en ontladen? Pas
+dan de **Regelsnelheid** aan. Die vind je op de apparaatpagina van je batterij onder *Configuratie*
+(`select.…_regelsnelheid`). Je ziet het effect meteen; Home Assistant hoeft niet opnieuw te starten.
+
+| Regelsnelheid | Wanneer kiezen? |
+|---|---|
+| **Rustig** | Pendelt hij bij *Normaal* nog steeds? Dan stuurt hij in nog kleinere stapjes bij en wacht hij langer op de meter. |
+| **Normaal** (aanbevolen) | Voor de meeste meters en batterijen. Reageert snel op een grote verbruiker, en stuurt daarna in rustige stapjes bij. |
+| **Snel** | Voor een snelle, strakke meter die elke seconde ververst, zoals een Shelly Pro 3EM. |
+| **Direct** | Het oude gedrag van versie 1.0: alles in één keer bijsturen. Alleen als het bij jou daarmee al goed ging. |
+
+Waarom pendelt een batterij? De Zendure reageert pas na een paar seconden op een nieuwe instelling, en de P1-meter loopt
+vaak ook een paar seconden achter. Wie dan in één keer het hele verschil bijstuurt, schiet door. De volgende keer
+schiet hij de andere kant op door, en zo blijft hij heen en weer gaan. Bij *Normaal* en *Rustig* gebeurt dit niet:
+
+- per keer wordt maar een deel van het verschil bijgestuurd;
+- kleine verschillen worden genegeerd (*Normaal* 25 W, *Rustig* 40 W);
+- tussen laden en ontladen staat de batterij eerst even stil.
+
+Gaat er ineens een grote verbruiker aan, zoals een waterkoker, terwijl de batterij al even stabiel stond? Dan reageert
+hij wel meteen.
+
+**P1-meter die maar eens per 10 seconden ververst?** Oudere meters (DSMR 4) geven maar elke 10 seconden een nieuwe waarde.
+Home Assistant leest ze vaak vaker uit, en krijgt dan steeds dezelfde oude waarde opnieuw. De regeling wacht daarom tot
+de waarde echt veranderd is, en schiet niet door op een oude meterstand. De batterij reageert met zo'n meter wel trager.
+💡 Heb je ook een **Shelly (Pro) 3EM** die je hele aansluiting meet (alle fases, op de hoofdkabel)? Kies dan die als
+slimme meter bij *Configureren*. Gebruik de sensor met het totale vermogen. Die ververst elke seconde, en dan
+reageert de batterij veel sneller.
+
 ---
 
 ## Wat zie je in Home Assistant?
@@ -278,6 +311,7 @@ De **Energienerds-planner** (stap 3) zet je er gewoon als extra kaart bij.
 | *Geen batterij gevonden* | Vul het IP-adres handmatig in (Zendure-app → Apparaatinformatie). Staan Home Assistant en de batterij op hetzelfde netwerk? |
 | *Kan de batterij niet bereiken* | Klopt het IP-adres? Geef de batterij een vast IP-adres in je router. |
 | Status **Gestopt: geen P1-meter** | Je slimme meter geeft geen waarde. Controleer de P1-meter; de batterij gaat vanzelf verder. |
+| Batterij **pendelt** (schiet heen en weer, of wisselt steeds tussen laden en ontladen) | Stuurt er echt niets anders de batterij aan, zoals HEMS, een automatisering of Omnibattery (stap 0)? Zo niet: zet de **Regelsnelheid** op *Rustig* (zie [Regelsnelheid](#regelsnelheid-tegen-pendelen)). |
 | Batterij doet rare dingen | Staat HEMS uit in de Zendure-app? Stuurt er echt niets anders de batterij aan (stap 0)? |
 | *Configuratiefout* bij het dashboard | Plak in de *Ruwe configuratie-editor* een heel dashboard ([`dashboard_met_planner.yaml`](dashboard_met_planner.yaml)), geen losse kaart. Zie stap 3. |
 | *Custom element doesn't exist: zendure-schedule* | Planner koppelen (stap 3), Home Assistant herstarten, pagina verversen met Ctrl+F5. |
@@ -298,7 +332,17 @@ logger:
 
 - Praat via HTTP met de batterij: `GET /properties/report` en `POST /properties/write` (zenSDK).
 - Bedrijfsmodi en entiteiten zijn bewust gelijk aan de officiële [Zendure-HA](https://github.com/Zendure/Zendure-HA)-integratie (`off`, `smart`, `smart_discharging`, `smart_charging`, `acMode`, `inputLimit`, `outputLimit`, `socSet`, `minSoc`), zodat de [Energienerds-planner](https://github.com/Mediacj/zendure-schedule) er zonder aanpassing mee werkt.
-- De regeling: `vraag = P1 + (vermogen naar huis − vermogen van net)`. Met startdrempels en marges voorkom je pendelen.
+- De regeling: `vraag = P1 + (vermogen naar huis − vermogen van net)`, met startdrempels en marges. Daarna wordt afgevlakt
+  (`regelaar.afvlakken`): per keer gaat een deel van het verschil naar de batterij (*Normaal* 40 %, *Rustig* 25 %, *Snel* 60 %).
+  Er is een dode zone, en bij een richtingwissel staat de batterij eerst even stil. Is de laatste bijsturing lang genoeg
+  geleden (*Normaal* 8 s), dan staat de batterij stabiel en gaat het hele verschil in één keer.
+- Na een bijsturing wordt gewacht op een P1-waarde die minstens 2 tot 4 s ná die bijsturing is veranderd
+  (`last_changed`, afhankelijk van de regelsnelheid). Zo reageert de regeling niet op een verouderde meterstand.
+  Dat geldt ook als Home Assistant een oude waarde opnieuw meldt, zoals bij een meter die maar eens per 10 s ververst.
+- `tests/test_integratie.py::test_trage_batterij_en_meter_pendelen` laat het verschil zien. De batterij reageert daarin pas
+  na 3 s, de P1-meter loopt 2 s achter en het verbruik schommelt ±20 W. De oude regeling (*Direct*) wisselt dan in 150 s
+  70 keer van richting, met uitschieters van −900 tot +3900 W. *Normaal* komt met 8 bijsturingen tot rust tussen −8 en
+  +31 W.
 - Testen zonder echte batterij: `tests/fake_zendure.py` simuleert een SolarFlow 3000 Mix AC+ (accu, panelen, huisverbruik, P1).
 
 ```powershell

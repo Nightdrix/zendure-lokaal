@@ -138,6 +138,15 @@
           "store_solar": "Store solar only"
         }
       },
+      "control_speed": {
+        "name": "Control speed",
+        "state": {
+          "calm": "Calm",
+          "normal": "Normal (recommended)",
+          "fast": "Fast",
+          "direct": "Direct (old behaviour)"
+        }
+      },
       "ac_mode": {
         "name": "AC mode",
         "state": {

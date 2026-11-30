@@ -32,6 +32,7 @@ from .const import (
     DEFAULT_CAPACITY,
     DEFAULT_CHARGE_MARGIN,
     DEFAULT_CHARGE_START,
+    DEFAULT_CONTROL_SPEED,
     DEFAULT_DISCHARGE_MARGIN,
     DEFAULT_DISCHARGE_START,
     DEFAULT_INTERVAL,
@@ -45,11 +46,11 @@ from .const import (
     MODE_OFF,
     MODE_SMART,
     P1_MAX_WAIT_SECONDS,
-    P1_SETTLE_SECONDS,
     P1_STALE_SECONDS,
     P1_TIMEOUT_SECONDS,
     REFRESH_COOLDOWN_SECONDS,
     SECTION_ADVANCED,
+    SPEED_NORMAL,
     STATUS_CALIBRATING,
     STATUS_CHARGING,
     STATUS_DISCHARGING,
@@ -61,10 +62,14 @@ from .const import (
 )
 from .models import ZendureData
 from .regelaar import (
+    REGELPROFIELEN,
     STANDBY_OPDRACHT,
     Meting,
     RegelInstellingen,
+    Regelprofiel,
+    afvlakken,
     bereken_doel,
+    grenzen,
     huidige_opdracht,
     moet_schrijven,
     opdracht,
@@ -105,7 +110,9 @@ class ZendureCoordinator(DataUpdateCoordinator[ZendureData]):
         self.operation: str | None = None
         self.start_mode: str = self.settings.get(CONF_START_MODE, MODE_SMART)
         self.manual_power: float = 0
+        self.control_speed: str = DEFAULT_CONTROL_SPEED
         self.target: int = 0
+        self.wish: int = 0  # wat de regelaar zou willen, vóór het afvlakken
         self.status: str = STATUS_IDLE
         self.p1_value: float | None = None
         self._failed = 0
@@ -113,6 +120,8 @@ class ZendureCoordinator(DataUpdateCoordinator[ZendureData]):
         self._p1_stopped = False
         self._idle_since: datetime | None = None
         self._last_control_write: datetime | None = None
+        # Wanneer de batterij voor het laatst stopte, en uit welke richting (+1/-1).
+        self._stopped: tuple[datetime, int] | None = None
 
     # ------------------------------------------------------------------ helpers
     @property
@@ -125,6 +134,10 @@ class ZendureCoordinator(DataUpdateCoordinator[ZendureData]):
         if override > 0:
             return override
         return self.data.capacity_kwh if self.data else 0.0
+
+    @property
+    def profiel(self) -> Regelprofiel:
+        return REGELPROFIELEN.get(self.control_speed, REGELPROFIELEN[SPEED_NORMAL])
 
     def regel_instellingen(self, data: ZendureData) -> RegelInstellingen:
         s = self.settings
@@ -148,13 +161,16 @@ class ZendureCoordinator(DataUpdateCoordinator[ZendureData]):
             value = float(state.state)
         except ValueError:
             return None
-        last = getattr(state, "last_reported", None) or state.last_updated
-        if (dt_util.utcnow() - last).total_seconds() > P1_STALE_SECONDS:
+        reported = getattr(state, "last_reported", None) or state.last_updated
+        if (dt_util.utcnow() - reported).total_seconds() > P1_STALE_SECONDS:
             return None
         unit = str(state.attributes.get("unit_of_measurement") or "W").strip()
         if unit.lower() == "kw":
             value *= 1000
-        return value, last
+        # Veel P1-meters hebben maar eens per 10 s een nieuwe waarde, terwijl Home Assistant
+        # ze vaker uitleest: dan komt dezelfde (oude) waarde steeds opnieuw binnen. Voor het
+        # bijsturen telt daarom wanneer de waarde écht veranderde, niet wanneer hij binnenkwam.
+        return value, state.last_changed
 
     def _read_p1_timed(self) -> tuple[float, datetime] | None:
         """Netvermogen in watt (+ = afname, - = teruglevering) en wanneer het gemeten is."""
@@ -167,7 +183,8 @@ class ZendureCoordinator(DataUpdateCoordinator[ZendureData]):
             if export is None:
                 return None
             value -= abs(export[0])
-            measured = min(measured, export[1])
+            # Eén van de twee staat meestal stil op 0: de nieuwste verandering telt.
+            measured = max(measured, export[1])
         if self.settings.get(CONF_P1_INVERT):
             value = -value
         return value, measured
@@ -247,22 +264,47 @@ class ZendureCoordinator(DataUpdateCoordinator[ZendureData]):
             await self._async_standby(data, now)
             return
 
+        huidig = huidige_opdracht(data.ac_mode, data.input_limit, data.output_limit)
         meting = Meting(
             p1=p1 or 0,
             ac_flow=data.ac_flow,
             solar=data.solar_power,
             full=data.is_full,
             empty=data.is_empty,
-            current=huidige_opdracht(data.ac_mode, data.input_limit, data.output_limit),
+            current=huidig,
         )
-        doel = bereken_doel(mode, meting, self.regel_instellingen(data), self.manual_power)
+        inst = self.regel_instellingen(data)
+        self.wish = bereken_doel(mode, meting, inst, self.manual_power)
+        if mode == MODE_MANUAL:
+            doel = self.wish  # vast vermogen: gewoon doen
+        else:
+            laag, hoog = grenzen(mode, meting, inst)
+            doel = afvlakken(
+                self.wish,
+                huidig,
+                self.profiel,
+                laag=laag,
+                hoog=hoog,
+                geblokkeerd=self._geblokkeerde_richting(huidig, now),
+                stabiel=self._stabiel(reading[1] if reading else now),
+            )
         self.target = doel
 
         if moet_schrijven(doel, data.ac_mode, data.input_limit, data.output_limit, data.smart_mode):
             command = opdracht(doel)
             if doel == 0 and data.smart_mode == 0:
                 command = dict(STANDBY_OPDRACHT)
-            _LOGGER.debug("Regelen (%s): P1 %s W, batterij %s W -> doel %s W", mode, p1, data.ac_flow, doel)
+            _LOGGER.debug(
+                "Regelen (%s, %s): P1 %s W, batterij %s W -> wens %s W, doel %s W",
+                mode,
+                self.control_speed,
+                p1,
+                data.ac_flow,
+                self.wish,
+                doel,
+            )
+            if huidig and not doel:
+                self._stopped = (now, 1 if huidig > 0 else -1)
             self._last_control_write = now
             await self._async_write(data, command)
 
@@ -274,7 +316,22 @@ class ZendureCoordinator(DataUpdateCoordinator[ZendureData]):
             return False
         if (now - self._last_control_write).total_seconds() >= P1_MAX_WAIT_SECONDS:
             return False  # niet eeuwig wachten
-        return (measured - self._last_control_write).total_seconds() < P1_SETTLE_SECONDS
+        return (measured - self._last_control_write).total_seconds() < self.profiel.wachttijd
+
+    def _stabiel(self, measured: datetime) -> bool:
+        """Is de laatste bijsturing al zo lang geleden dat de batterij zeker stabiel staat?"""
+        if self._last_control_write is None:
+            return True
+        return (measured - self._last_control_write).total_seconds() >= self.profiel.volle_stap_na
+
+    def _geblokkeerde_richting(self, huidig: int, now: datetime) -> int:
+        """Net gestopt? Dan mag de andere kant op nog even niet (+1 ontladen, -1 laden)."""
+        if huidig or self._stopped is None:
+            return 0
+        sinds, richting = self._stopped
+        if (now - sinds).total_seconds() < self.profiel.richting_pauze:
+            return -richting
+        return 0
 
     async def _async_p1_missing(self, data: ZendureData, now: datetime) -> None:
         """Zonder P1-meter kunnen we niet veilig regelen: na een minuut stoppen."""
@@ -371,6 +428,14 @@ class ZendureCoordinator(DataUpdateCoordinator[ZendureData]):
             self.async_update_listeners()
             return
         await self.async_refresh()
+
+    async def async_set_control_speed(self, speed: str) -> None:
+        """Nieuwe regelsnelheid (vanuit het keuzemenu)."""
+        if speed not in REGELPROFIELEN:
+            speed = DEFAULT_CONTROL_SPEED
+        if speed != self.control_speed:
+            _LOGGER.info("Regelsnelheid: %s -> %s", self.control_speed, speed)
+        self.control_speed = speed
 
     async def async_set_manual_power(self, value: float) -> None:
         self.manual_power = value

@@ -17,7 +17,9 @@ async def async_get_config_entry_diagnostics(hass: HomeAssistant, entry: Zendure
     return {
         "settings": async_redact_data(coordinator.settings, TO_REDACT),
         "operation": coordinator.operation,
+        "control_speed": coordinator.control_speed,
         "status": coordinator.status,
+        "wish": coordinator.wish,
         "target": coordinator.target,
         "p1": coordinator.p1_value,
         "report": async_redact_data(coordinator.data.raw if coordinator.data else {}, TO_REDACT),

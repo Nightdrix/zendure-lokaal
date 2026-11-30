@@ -40,6 +40,13 @@ views:
             grid_options:
               columns: 12
           - type: tile
+            entity: select.solarflow_3000_mix_ac_regelsnelheid
+            name: Regelsnelheid
+            features:
+              - type: select-options
+            grid_options:
+              columns: 12
+          - type: tile
             entity: sensor.solarflow_3000_mix_ac_status
             name: Status
           - type: tile

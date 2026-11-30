@@ -40,10 +40,10 @@ DEFAULT_CAPACITY: Final = 0.0
 P1_TIMEOUT_SECONDS: Final = 60
 # Een P1-waarde die langer dan dit niet ververst is, vertrouwen we niet.
 P1_STALE_SECONDS: Final = 180
-# Een P1-meting moet minstens zo lang ná onze laatste bijsturing zijn gedaan,
-# anders ziet de meter het effect nog niet en schiet de regeling door.
-P1_SETTLE_SECONDS: Final = 2
-# ...maar nooit langer wachten dan dit op een verse meting.
+# Een P1-meting moet minstens even ná onze laatste bijsturing zijn gedaan, anders
+# ziet de meter het effect nog niet en schiet de regeling door. Hoe lang precies
+# hangt af van de regelsnelheid (zie regelaar.REGELPROFIELEN), maar nooit langer
+# wachten dan dit op een verse meting.
 P1_MAX_WAIT_SECONDS: Final = 15
 # Bij een nieuwe meterstand direct bijsturen, maar hooguit eens per zoveel seconden.
 REFRESH_COOLDOWN_SECONDS: Final = 2
@@ -68,6 +68,14 @@ OPERATION_MODES: Final = [
     MODE_STORE_SOLAR,
 ]
 START_MODES: Final = [MODE_SMART, MODE_OFF]
+
+# Regelsnelheid: hoe snel de regeling bijstuurt (rustig = geen pendelen/"hunten").
+SPEED_CALM: Final = "calm"
+SPEED_NORMAL: Final = "normal"
+SPEED_FAST: Final = "fast"
+SPEED_DIRECT: Final = "direct"
+CONTROL_SPEEDS: Final = [SPEED_CALM, SPEED_NORMAL, SPEED_FAST, SPEED_DIRECT]
+DEFAULT_CONTROL_SPEED: Final = SPEED_NORMAL
 
 # AC-modus zoals de batterij hem kent.
 AC_MODE_INPUT: Final = "input"

@@ -138,6 +138,15 @@
           "store_solar": "Alleen zonne-energie opslaan"
         }
       },
+      "control_speed": {
+        "name": "Regelsnelheid",
+        "state": {
+          "calm": "Rustig",
+          "normal": "Normaal (aanbevolen)",
+          "fast": "Snel",
+          "direct": "Direct (oude regeling)"
+        }
+      },
       "ac_mode": {
         "name": "AC-modus",
         "state": {

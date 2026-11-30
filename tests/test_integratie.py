@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import random
 from datetime import timedelta
 
 import pytest
@@ -318,6 +319,7 @@ async def test_nederlandse_namen_uit_handleiding(hass: HomeAssistant, fake: Fake
     verwacht = {
         ("select", "operation"): "select.solarflow_3000_mix_ac_bedrijfsmodus",
         ("select", "ac_mode"): "select.solarflow_3000_mix_ac_ac_modus",
+        ("select", "control_speed"): "select.solarflow_3000_mix_ac_regelsnelheid",
         ("number", "input_limit"): "number.solarflow_3000_mix_ac_laadvermogen",
         ("number", "output_limit"): "number.solarflow_3000_mix_ac_ontlaadvermogen",
         ("number", "soc_set"): "number.solarflow_3000_mix_ac_maximaal_laadniveau",
@@ -383,3 +385,136 @@ async def test_trage_p1_meter_schiet_niet_door(
     assert min(meter) >= -5, meter
     assert 0 <= meter[-1] <= 25, meter
     assert 1450 <= fake.output_limit <= 1500
+
+
+async def test_regelsnelheid_kiezen(hass: HomeAssistant, fake: FakeZendure, fake_server: str) -> None:
+    entry = await koppel(hass, fake_server, fake)
+    speed = eid(hass, "select", "control_speed")
+    state = hass.states.get(speed)
+    assert state.state == "normal"  # standaard: Normaal
+    assert state.attributes["options"] == ["calm", "normal", "fast", "direct"]
+
+    await hass.services.async_call("select", "select_option", {"entity_id": speed, "option": "calm"}, blocking=True)
+    assert entry.runtime_data.control_speed == "calm"
+    assert hass.states.get(speed).state == "calm"
+
+
+async def test_regelsnelheid_blijft_bewaard_na_herstart(
+    hass: HomeAssistant, fake: FakeZendure, fake_server: str
+) -> None:
+    mock_restore_cache(hass, [State("select.solarflow_3000_mix_ac_control_speed", "fast")])
+    entry = await koppel(hass, fake_server, fake)
+    assert entry.runtime_data.control_speed == "fast"
+
+
+def richtingwissels(writes: list[dict]) -> int:
+    """Hoe vaak ging de batterij van laden naar ontladen of andersom?"""
+    wissels, richting = 0, 0
+    for w in writes:
+        if w.get("acMode") == 2 and w.get("outputLimit", 0) > 0:
+            nieuw = 1
+        elif w.get("acMode") == 1 and w.get("inputLimit", 0) > 0:
+            nieuw = -1
+        else:
+            continue
+        if richting and nieuw != richting:
+            wissels += 1
+        richting = nieuw
+    return wissels
+
+
+async def per_seconde(
+    hass: HomeAssistant,
+    fake: FakeZendure,
+    coordinator: ZendureCoordinator,
+    seconden: int,
+    freezer: FrozenDateTimeFactory,
+    geschiedenis: list[float],
+    p1_achter: int = 2,
+    telegram: int = 1,
+    ruis: float = 20,
+) -> list[float]:
+    """Wereld per seconde, elke 2 s bijsturen.
+
+    De P1-meter loopt `p1_achter` s achter en heeft maar eens per `telegram` s een nieuwe
+    waarde; Home Assistant meldt elke seconde de laatst bekende (dus soms oude) waarde.
+    Het huisverbruik schommelt steeds een beetje (`ruis`), zoals in het echt.
+    """
+    meter: list[float] = []
+    basis = fake.house_load
+    for sec in range(seconden):
+        fake.house_load = basis + random.Random(len(geschiedenis)).uniform(-ruis, ruis)
+        fake.step(1)
+        freezer.tick(timedelta(seconds=1))
+        geschiedenis.append(fake.p1)
+        if len(geschiedenis) % telegram == 0:
+            waarde = str(round(geschiedenis[max(0, len(geschiedenis) - 1 - p1_achter)]))
+        else:
+            waarde = hass.states.get(P1).state  # dezelfde oude waarde, opnieuw gemeld
+        hass.states.async_set(P1, waarde, {"unit_of_measurement": "W", "device_class": "power"})
+        if sec % 2 == 0:
+            await coordinator.async_refresh()
+        await hass.async_block_till_done()
+        meter.append(fake.p1)
+    fake.house_load = basis
+    return meter
+
+
+@pytest.mark.parametrize(("snelheid", "pendelt"), [("direct", True), ("normal", False), ("calm", False)])
+async def test_trage_batterij_en_meter_pendelen(
+    hass: HomeAssistant,
+    fake: FakeZendure,
+    fake_server: str,
+    freezer: FrozenDateTimeFactory,
+    snelheid: str,
+    pendelt: bool,
+) -> None:
+    """Praktijk: batterij reageert pas na 3 s en de P1-meter loopt 2 s achter.
+
+    Met de oude regeling ('direct') gaat dat eindeloos heen en weer; met de
+    regelsnelheid Normaal of Rustig komt hij netjes tot rust.
+    """
+    fake.vertraging = 3
+    fake.house_load = 300
+    entry = await koppel(hass, fake_server, fake)
+    coordinator = entry.runtime_data
+    await coordinator.async_set_control_speed(snelheid)
+    geschiedenis: list[float] = []
+    await per_seconde(hass, fake, coordinator, 30, freezer, geschiedenis)
+
+    fake.house_load = 1500  # grote verbruiker aan
+    fake.writes.clear()
+    meter = await per_seconde(hass, fake, coordinator, 150, freezer, geschiedenis)
+    wissels = richtingwissels(fake.writes)
+    if pendelt:
+        assert wissels >= 3, (wissels, meter[-30:])
+    else:
+        assert wissels == 0, (wissels, meter[-30:])
+        assert all(-40 <= p <= 80 for p in meter[-40:]), meter[-40:]
+
+
+@pytest.mark.parametrize("snelheid", ["direct", "normal"])
+async def test_p1_meter_met_maar_eens_per_10_seconden_een_nieuwe_waarde(
+    hass: HomeAssistant,
+    fake: FakeZendure,
+    fake_server: str,
+    freezer: FrozenDateTimeFactory,
+    snelheid: str,
+) -> None:
+    """Oudere P1-meter (DSMR 4): elke 10 s een nieuwe waarde, maar Home Assistant meldt elke
+    seconde de laatst bekende waarde opnieuw. Een opnieuw gemelde oude waarde mag niet als
+    'vers' gelden, anders schiet de regeling door en gaat hij pendelen.
+    """
+    fake.vertraging = 3
+    fake.house_load = 300
+    entry = await koppel(hass, fake_server, fake)
+    coordinator = entry.runtime_data
+    await coordinator.async_set_control_speed(snelheid)
+    geschiedenis: list[float] = []
+    await per_seconde(hass, fake, coordinator, 30, freezer, geschiedenis, p1_achter=0, telegram=10)
+
+    fake.house_load = 1500  # grote verbruiker aan
+    fake.writes.clear()
+    meter = await per_seconde(hass, fake, coordinator, 180, freezer, geschiedenis, p1_achter=0, telegram=10)
+    assert richtingwissels(fake.writes) == 0, (fake.writes, meter[-40:])
+    assert all(-40 <= p <= 80 for p in meter[-40:]), meter[-40:]

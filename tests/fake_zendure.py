@@ -7,6 +7,7 @@ batterij uit te proberen:
 
 Simuleert: laadniveau, laad-/ontlaadlimieten, AC-modus, zonnepanelen op de
 batterij, huisverbruik en de P1-meter (GET /p1 geeft het netvermogen).
+Met `vertraging` reageert de batterij (zoals de echte) pas na een paar seconden.
 """
 
 from __future__ import annotations
@@ -47,6 +48,11 @@ class FakeZendure:
     pack_out: float = 0.0  # laden
     writes: list[dict[str, Any]] = field(default_factory=list)
     fail: bool = False
+    # Reactietijd: zo lang duurt het voordat een nieuwe instelling echt effect heeft.
+    vertraging: float = 0.0
+    tijd: float = 0.0
+    _wachtrij: list[tuple[float, tuple[int, int, int]]] = field(default_factory=list)
+    _actief: tuple[int, int, int] | None = None  # (acMode, inputLimit, outputLimit) die nu echt geldt
 
     # ------------------------------------------------------------ physics
     @property
@@ -57,16 +63,26 @@ class FakeZendure:
     def empty(self) -> bool:
         return self.soc <= self.min_soc / 10
 
+    def _werkelijk(self) -> tuple[int, int, int]:
+        """De instelling waar de batterij nu echt naar handelt."""
+        if self.vertraging > 0 and self._actief is not None:
+            return self._actief
+        return self.ac_mode, self.input_limit, self.output_limit
+
     def step(self, seconds: float = 5.0) -> None:
         """Bereken de vermogens bij de huidige instellingen en werk het laadniveau bij."""
+        self.tijd += seconds
+        while self._wachtrij and self._wachtrij[0][0] <= self.tijd + 1e-9:
+            self._actief = self._wachtrij.pop(0)[1]
+        ac_mode, input_limit, output_limit = self._werkelijk()
         solar = self.solar
         self.grid_input = self.home_output = self.pack_in = self.pack_out = 0.0
 
-        if self.ac_mode == 1 and self.input_limit > 0 and not self.full:
-            self.grid_input = float(min(self.input_limit, self.charge_max))
+        if ac_mode == 1 and input_limit > 0 and not self.full:
+            self.grid_input = float(min(input_limit, self.charge_max))
             self.pack_out = self.grid_input * EFFICIENCY + solar
-        elif self.ac_mode == 2 and self.output_limit > 0:
-            want = float(min(self.output_limit, self.discharge_max))
+        elif ac_mode == 2 and output_limit > 0:
+            want = float(min(output_limit, self.discharge_max))
             from_solar = min(want, solar)
             from_battery = 0.0 if self.empty else want - from_solar
             self.home_output = from_solar + from_battery
@@ -165,6 +181,7 @@ class FakeZendure:
     def write(self, body: dict[str, Any]) -> None:
         props = body.get("properties") or {}
         self.writes.append(props)
+        self._vorige = (self.ac_mode, self.input_limit, self.output_limit)
         mapping = {
             "acMode": "ac_mode",
             "inputLimit": "input_limit",
@@ -177,7 +194,11 @@ class FakeZendure:
         for key, value in props.items():
             if key in mapping:
                 setattr(self, mapping[key], int(value))
-        # De echte batterij reageert binnen een paar seconden; wij direct.
+        if self.vertraging > 0:
+            # Zoals de echte batterij: pas na een paar seconden echt effect.
+            if self._actief is None:
+                self._actief = self._vorige
+            self._wachtrij.append((self.tijd + self.vertraging, (self.ac_mode, self.input_limit, self.output_limit)))
         self.step(0)
 
     # ------------------------------------------------------------ webserver
@@ -201,7 +222,9 @@ class FakeZendure:
             for key, value in (await request.json()).items():
                 if key in ("house_load", "house_solar", "solar", "soc"):
                     setattr(self, key, float(value))
-            return web.json_response({"house_load": self.house_load, "house_solar": self.house_solar, "solar": self.solar})
+            return web.json_response(
+                {"house_load": self.house_load, "house_solar": self.house_solar, "solar": self.solar}
+            )
 
         app = web.Application()
         app.router.add_get("/properties/report", report)
