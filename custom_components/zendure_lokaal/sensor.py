@@ -29,7 +29,7 @@ from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.util import dt as dt_util
 
-from .const import DOMAIN, MANUFACTURER, STATUSES
+from .const import DOMAIN, MANUFACTURER, QUALITIES, STATUSES
 from .coordinator import ZendureConfigEntry, ZendureCoordinator
 from .entity import ZendureEntity
 from .models import ZendureData, deci_kelvin_to_celsius
@@ -41,6 +41,15 @@ PARALLEL_UPDATES = 0
 class ZendureSensorDescription(SensorEntityDescription):
     value_fn: Callable[[ZendureCoordinator], Any]
     exists_fn: Callable[[ZendureData], bool] = lambda _: True
+    attrs_fn: Callable[[ZendureCoordinator], dict[str, Any]] | None = None
+
+
+def _quality_attrs(c: ZendureCoordinator) -> dict[str, Any]:
+    return {
+        "reversals_per_minute": round(c.kwaliteit.omkeringen_per_minuut, 1),
+        "average_deviation": round(c.kwaliteit.gemiddelde_afwijking),
+        "control_speed": c.control_speed,
+    }
 
 
 def _available_kwh(c: ZendureCoordinator) -> float:
@@ -90,6 +99,15 @@ SENSORS: tuple[ZendureSensorDescription, ...] = (
         device_class=SensorDeviceClass.ENUM,
         options=STATUSES,
         value_fn=lambda c: c.status,
+    ),
+    ZendureSensorDescription(
+        key="control_quality",
+        translation_key="control_quality",
+        device_class=SensorDeviceClass.ENUM,
+        options=QUALITIES,
+        icon="mdi:sine-wave",
+        value_fn=lambda c: c.quality,
+        attrs_fn=_quality_attrs,
     ),
     ZendureSensorDescription(
         key="battery_power",
@@ -260,6 +278,12 @@ class ZendureSensor(ZendureEntity, SensorEntity):
     @property
     def native_value(self) -> Any:
         return self.entity_description.value_fn(self.coordinator)
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any] | None:
+        if self.entity_description.attrs_fn is None:
+            return None
+        return self.entity_description.attrs_fn(self.coordinator)
 
 
 class ZendureEnergySensor(ZendureEntity, RestoreSensor):

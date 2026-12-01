@@ -8,7 +8,7 @@ Gemaakt voor de **SolarFlow 3000 Mix AC+**. Omdat de lokale API (zenSDK) hetzelf
 de SolarFlow 4000 Mix, 2400 AC / AC+ / Pro, 1600 AC+ en 800 Pro / Plus.
 
 > ✅ **Getest met een echte batterij.** Zendure Lokaal draait in de praktijk op een **SolarFlow 3000 Mix AC+**, samen
-> met het Energienerds-dashboard (de planner). Daarnaast zijn er 78 automatische tests met een gesimuleerde batterij.
+> met het Energienerds-dashboard (de planner). Daarnaast zijn er 85 automatische tests met een gesimuleerde batterij.
 > De andere modellen hierboven zijn nog niet met een echte batterij getest. Heb je er een? Laat je ervaring achter via
 > [Issues](https://github.com/Nightdrix/zendure-lokaal/issues).
 
@@ -28,6 +28,8 @@ plakken: alles gaat via het gewone instelscherm van Home Assistant, met uitleg i
 - **Eén instelscherm**, met bij elke instelling uitleg en een advieswaarde. De standaardwaarden werken voor de meeste mensen meteen.
 - **Nul op de meter ingebouwd**. Er is geen losse automatisering nodig: de batterij laadt met je zonne-overschot en levert stroom als je huis verbruikt.
 - **Rustige regeling, zelf in te stellen**. Met één keuzelijst (*Regelsnelheid*) bepaal je hoe snel de batterij bijstuurt. Standaard stuurt hij in kleine stapjes bij, zodat hij niet heen en weer gaat pendelen.
+- **Je ziet of het goed gaat**. De sensor *Regelkwaliteit* laat zien of de regeling stabiel is of pendelt. Pendelt hij
+  toch 10 minuten lang? Dan krijg je een melding onder *Reparaties* die hem met één klik rustiger zet.
 - **Werkt met de Energienerds-planner**. Eén knop koppelt de planner aan je batterij, en daarna stel je per uur in wat de batterij doet.
 - **100% lokaal**: geen Zendure-account en geen cloud, en het werkt ook als het internet even weg is.
 - **Veilig**: de batterij stopt als de slimme meter wegvalt, wordt stilgezet als Home Assistant herstart en gaat in stand-by als hij niets te doen heeft (bespaart ± 19 W).
@@ -52,6 +54,9 @@ Dit pakket is niet uit het niets ontstaan. Het bouwt voort op:
   knoppen (zodat de Energienerds-planner ermee werkt), het rekenprincipe van de nul-op-de-meter-regeling en het herkennen
   van accupakketten aan hun serienummer.
 - **[De planner van Energienerds.nl](https://github.com/Mediacj/zendure-schedule)**: het dashboard waarmee je per uur plant.
+- **[Omnibattery](https://github.com/ffunes/Omnibattery)**. Uit die integratie komen een paar regel-ideeën: een
+  controlesensor die laat zien of de regeling pendelt, en de korte pauze tussen laden en ontladen. Ik heb ze op mijn eigen
+  manier uitgewerkt en eerst in een simulatie getest. Er is geen code overgenomen.
 
 Dit pakket voegt daar vooral **gebruiksgemak** aan toe: alles in één integratie, in te stellen via het scherm, met uitleg erbij.
 
@@ -272,6 +277,24 @@ de waarde echt veranderd is, en schiet niet door op een oude meterstand. De batt
 slimme meter bij *Configureren*. Gebruik de sensor met het totale vermogen. Die ververst elke seconde, en dan
 reageert de batterij veel sneller.
 
+### Regelkwaliteit: pendelt hij?
+
+De sensor **Regelkwaliteit** (`sensor.…_regelkwaliteit`) laat zien hoe het regelen gaat:
+
+| Regelkwaliteit | Betekenis |
+|---|---|
+| **Stabiel** | Alles in orde: de batterij volgt je verbruik rustig. |
+| **Pendelt** | De batterij gaat steeds heen en weer (meer, minder, meer ...). Zie hieronder. |
+| **Op maximaal vermogen** | Je verbruik of overschot is groter dan de batterij aankan. Dat is geen fout. |
+| **Wacht** | Er is nu niets te doen, bijvoorbeeld door de startdrempel, of omdat de accu vol of leeg is. |
+| **Niet actief** | De bedrijfsmodus is *Uit* of *Vast vermogen*, of de slimme meter geeft geen waarde. |
+| **Verzamelt gegevens** | Net gestart; na ongeveer een halve minuut regelen volgt een oordeel. |
+
+**Pendelt hij 10 minuten lang?** Dan verschijnt er onder **Instellingen → Reparaties** de melding *De batterij pendelt*.
+Klik erop en dan op **Verzenden**: de Regelsnelheid gaat dan op *Rustig*. Pendelt hij ook op *Rustig*? Dan krijg je
+een melding om te controleren of er nog een ander systeem de batterij aanstuurt. Een pulserende inductiekookplaat
+telt niet als pendelen.
+
 ---
 
 ## Wat zie je in Home Assistant?
@@ -281,6 +304,7 @@ Op de apparaatpagina van je batterij staan onder andere:
 - **Laadniveau**, **Status** (Laden / Ontladen / Wacht / Stand-by / Vol / Leeg) en **Beschikbare energie**
 - **Accuvermogen**, **Vermogen naar huis**, **Vermogen van het net**, **Zonnepanelen** (+ per ingang)
 - **Doelvermogen**: wat de regeling op dit moment wil, en **Netvermogen (P1)**: wat de regeling van je meter leest
+- **Regelkwaliteit**: stabiel of pendelt (zie [Regelkwaliteit](#regelkwaliteit-pendelt-hij))
 - **Energie geladen / ontladen / naar huis / van het net / zonnepanelen** voor het *Energie*-dashboard
 - Per accupakket een eigen apparaat met laadniveau, temperatuur en celspanningsverschil
 
@@ -311,7 +335,7 @@ De **Energienerds-planner** (stap 3) zet je er gewoon als extra kaart bij.
 | *Geen batterij gevonden* | Vul het IP-adres handmatig in (Zendure-app → Apparaatinformatie). Staan Home Assistant en de batterij op hetzelfde netwerk? |
 | *Kan de batterij niet bereiken* | Klopt het IP-adres? Geef de batterij een vast IP-adres in je router. |
 | Status **Gestopt: geen P1-meter** | Je slimme meter geeft geen waarde. Controleer de P1-meter; de batterij gaat vanzelf verder. |
-| Batterij **pendelt** (schiet heen en weer, of wisselt steeds tussen laden en ontladen) | Stuurt er echt niets anders de batterij aan, zoals HEMS, een automatisering of Omnibattery (stap 0)? Zo niet: zet de **Regelsnelheid** op *Rustig* (zie [Regelsnelheid](#regelsnelheid-tegen-pendelen)). |
+| Batterij **pendelt** (schiet heen en weer, of wisselt steeds tussen laden en ontladen) | Stuurt er echt niets anders de batterij aan, zoals HEMS, een automatisering of Omnibattery (stap 0)? Zo niet: zet de **Regelsnelheid** op *Rustig* (zie [Regelsnelheid](#regelsnelheid-tegen-pendelen)). De sensor *Regelkwaliteit* laat zien of het helpt. |
 | Batterij doet rare dingen | Staat HEMS uit in de Zendure-app? Stuurt er echt niets anders de batterij aan (stap 0)? |
 | *Configuratiefout* bij het dashboard | Plak in de *Ruwe configuratie-editor* een heel dashboard ([`dashboard_met_planner.yaml`](dashboard_met_planner.yaml)), geen losse kaart. Zie stap 3. |
 | *Custom element doesn't exist: zendure-schedule* | Planner koppelen (stap 3), Home Assistant herstarten, pagina verversen met Ctrl+F5. |
@@ -343,6 +367,14 @@ logger:
   na 3 s, de P1-meter loopt 2 s achter en het verbruik schommelt ±20 W. De oude regeling (*Direct*) wisselt dan in 150 s
   70 keer van richting, met uitschieters van −900 tot +3900 W. *Normaal* komt met 8 bijsturingen tot rust tussen −8 en
   +31 W.
+- Regelkwaliteit (`regelaar.Regelkwaliteit`) telt hoe vaak per minuut de opdracht aan de batterij met een slag van minstens
+  300 W van richting omkeert (gemiddeld over ongeveer een minuut). Vanaf 8 keer per minuut heet dat *Pendelt*. Die grens
+  is afgestemd met simulaties van een druk huishouden (waterkoker, magnetron, wolken en een pulserende inductiekookplaat).
+  De oude regeling wordt dan bij een achterlopende meter 66 % van de tijd als pendelend herkend. *Normaal* en *Rustig*
+  geven hoogstens 2 % vals alarm, en dat in korte stukjes. De melding komt pas na 10 minuten onafgebroken pendelen.
+- Uitgeprobeerd en niet overgenomen: het sprong-detectie-idee uit Omnibattery (meteen vol bijsturen als een grote sprong
+  bij de volgende meting bevestigd wordt) en een ruisfilter op de meter. In de simulaties scheelde dat hooguit een paar
+  procent, en bij een achterlopende meter werd het iets slechter.
 - Testen zonder echte batterij: `tests/fake_zendure.py` simuleert een SolarFlow 3000 Mix AC+ (accu, panelen, huisverbruik, P1).
 
 ```powershell

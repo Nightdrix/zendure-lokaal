@@ -189,6 +189,28 @@
           "calibrating": "Kalibreren"
         }
       },
+      "control_quality": {
+        "name": "Regelkwaliteit",
+        "state": {
+          "stable": "Stabiel",
+          "oscillating": "Pendelt",
+          "limited": "Op maximaal vermogen",
+          "idle": "Wacht",
+          "inactive": "Niet actief",
+          "collecting": "Verzamelt gegevens"
+        },
+        "state_attributes": {
+          "reversals_per_minute": {
+            "name": "Omkeringen per minuut"
+          },
+          "average_deviation": {
+            "name": "Gemiddelde afwijking (W)"
+          },
+          "control_speed": {
+            "name": "Regelsnelheid"
+          }
+        }
+      },
       "battery_power": {
         "name": "Accuvermogen (+ ontladen / − laden)"
       },
@@ -336,6 +358,21 @@
     "hems_active": {
       "title": "Zet HEMS uit in de Zendure-app",
       "description": "Op je batterij staat **HEMS** aan. Dan stuurt de Zendure-app de batterij aan en botst dat met Home Assistant.\n\nOpen de Zendure-app, ga naar je batterij en zet **HEMS uit**. Deze melding verdwijnt daarna vanzelf."
+    },
+    "control_oscillating": {
+      "title": "De batterij pendelt",
+      "fix_flow": {
+        "step": {
+          "confirm": {
+            "title": "Regelsnelheid op Rustig zetten?",
+            "description": "De batterij gaat al 10 minuten heen en weer: meer, dan minder, dan weer meer. Dat gebeurt meestal bij een slimme meter of batterij die traag reageert.\n\nKlik op **Verzenden** om de **Regelsnelheid** op **Rustig** te zetten. De batterij stuurt dan in kleinere stapjes bij. Je kunt dit later weer aanpassen op de apparaatpagina van de batterij, onder *Configuratie*.\n\nBlijft hij pendelen? Controleer dan of er niet nog iets anders de batterij tegelijk aanstuurt: HEMS in de Zendure-app, een automatisering of een andere integratie."
+          }
+        }
+      }
+    },
+    "control_oscillating_calm": {
+      "title": "De batterij pendelt, ook op Rustig",
+      "description": "De batterij gaat al 10 minuten heen en weer, terwijl de regelsnelheid al op **Rustig** staat.\n\nDit komt bijna altijd doordat er nog een tweede systeem de batterij tegelijk aanstuurt. Controleer of **HEMS** uit staat in de Zendure-app, en of er geen automatisering of andere integratie (zoals Omnibattery) de batterij aanstuurt.\n\nControleer ook of de gekozen slimme meter je hele aansluiting meet. Deze melding verdwijnt vanzelf als de batterij 10 minuten rustig is."
     }
   }
 }

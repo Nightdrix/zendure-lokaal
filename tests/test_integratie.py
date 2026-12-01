@@ -7,9 +7,12 @@ from datetime import timedelta
 
 import pytest
 from freezegun.api import FrozenDateTimeFactory
+from homeassistant.components.repairs import repairs_flow_manager
+from homeassistant.components.repairs.issue_handler import async_process_repairs_platforms
 from homeassistant.core import HomeAssistant, State
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers import issue_registry as ir
+from homeassistant.setup import async_setup_component
 from pytest_homeassistant_custom_component.common import MockConfigEntry, mock_restore_cache
 
 from custom_components.zendure_lokaal.const import (
@@ -486,11 +489,14 @@ async def test_trage_batterij_en_meter_pendelen(
     fake.writes.clear()
     meter = await per_seconde(hass, fake, coordinator, 150, freezer, geschiedenis)
     wissels = richtingwissels(fake.writes)
+    kwaliteit = hass.states.get(eid(hass, "sensor", "control_quality"))
     if pendelt:
         assert wissels >= 3, (wissels, meter[-30:])
+        assert kwaliteit.state == "oscillating", kwaliteit
     else:
         assert wissels == 0, (wissels, meter[-30:])
         assert all(-40 <= p <= 80 for p in meter[-40:]), meter[-40:]
+        assert kwaliteit.state == "stable", kwaliteit
 
 
 @pytest.mark.parametrize("snelheid", ["direct", "normal"])
@@ -518,3 +524,54 @@ async def test_p1_meter_met_maar_eens_per_10_seconden_een_nieuwe_waarde(
     meter = await per_seconde(hass, fake, coordinator, 180, freezer, geschiedenis, p1_achter=0, telegram=10)
     assert richtingwissels(fake.writes) == 0, (fake.writes, meter[-40:])
     assert all(-40 <= p <= 80 for p in meter[-40:]), meter[-40:]
+
+
+async def test_regelkwaliteit_sensor(hass: HomeAssistant, fake: FakeZendure, fake_server: str) -> None:
+    hass.config.language = "nl"
+    await koppel(hass, fake_server, fake)
+    sensor = eid(hass, "sensor", "control_quality")
+    assert sensor == "sensor.solarflow_3000_mix_ac_regelkwaliteit"
+    state = hass.states.get(sensor)
+    assert state.attributes["options"] == ["stable", "oscillating", "limited", "idle", "inactive", "collecting"]
+    assert state.attributes["control_speed"] == "normal"
+
+
+async def test_pendelen_geeft_melding_en_een_klik_zet_hem_op_rustig(
+    hass: HomeAssistant, fake: FakeZendure, fake_server: str, freezer: FrozenDateTimeFactory
+) -> None:
+    """Pendelt hij 10 minuten? Dan staat er onder Reparaties een melding die hem op Rustig zet."""
+    fake.vertraging = 3
+    fake.house_load = 1500
+    entry = await koppel(hass, fake_server, fake)
+    coordinator = entry.runtime_data
+    await coordinator.async_set_control_speed("direct")  # de oude regeling: die pendelt hier
+    issue_id = f"control_oscillating_{entry.entry_id}"
+    geschiedenis: list[float] = []
+
+    await per_seconde(hass, fake, coordinator, 300, freezer, geschiedenis)
+    assert hass.states.get(eid(hass, "sensor", "control_quality")).state == "oscillating"
+    assert ir.async_get(hass).async_get_issue(DOMAIN, issue_id) is None  # nog geen 10 minuten
+
+    await per_seconde(hass, fake, coordinator, 360, freezer, geschiedenis)
+    issue = ir.async_get(hass).async_get_issue(DOMAIN, issue_id)
+    assert issue is not None and issue.is_fixable
+    assert issue.translation_key == "control_oscillating"
+
+    assert await async_setup_component(hass, "repairs", {})
+    await async_process_repairs_platforms(hass)
+    manager = repairs_flow_manager(hass)
+    flow = await manager.async_init(DOMAIN, data={"issue_id": issue_id})
+    assert flow["step_id"] == "confirm"
+    result = await manager.async_configure(flow["flow_id"], {})
+    await hass.async_block_till_done()
+    assert result["type"] == "create_entry"
+
+    assert coordinator.control_speed == "calm"
+    assert hass.states.get(eid(hass, "select", "control_speed")).state == "calm"
+    assert ir.async_get(hass).async_get_issue(DOMAIN, issue_id) is None
+
+    # En daarna komt hij tot rust.
+    fake.writes.clear()
+    meter = await per_seconde(hass, fake, coordinator, 150, freezer, geschiedenis)
+    assert all(-60 <= p <= 100 for p in meter[-40:]), meter[-40:]
+    assert hass.states.get(eid(hass, "sensor", "control_quality")).state == "stable"

@@ -189,6 +189,28 @@
           "calibrating": "Calibrating"
         }
       },
+      "control_quality": {
+        "name": "Control quality",
+        "state": {
+          "stable": "Stable",
+          "oscillating": "Oscillating",
+          "limited": "At maximum power",
+          "idle": "Waiting",
+          "inactive": "Not active",
+          "collecting": "Collecting data"
+        },
+        "state_attributes": {
+          "reversals_per_minute": {
+            "name": "Reversals per minute"
+          },
+          "average_deviation": {
+            "name": "Average deviation (W)"
+          },
+          "control_speed": {
+            "name": "Control speed"
+          }
+        }
+      },
       "battery_power": {
         "name": "Battery power (+ discharge / − charge)"
       },
@@ -336,6 +358,21 @@
     "hems_active": {
       "title": "Turn off HEMS in the Zendure app",
       "description": "**HEMS** is enabled on your battery. The Zendure app then controls the battery, which conflicts with Home Assistant.\n\nOpen the Zendure app, go to your battery and turn **HEMS off**. This message disappears automatically afterwards."
+    },
+    "control_oscillating": {
+      "title": "The battery keeps oscillating",
+      "fix_flow": {
+        "step": {
+          "confirm": {
+            "title": "Set the control speed to Calm?",
+            "description": "For the last 10 minutes the battery has kept swinging back and forth: more, then less, then more again. This usually happens with a smart meter or battery that responds slowly.\n\nClick **Submit** to set the **Control speed** to **Calm**. The battery then adjusts in smaller steps. You can change this later on the battery's device page, under *Configuration*.\n\nDoes it keep oscillating? Check that nothing else controls the battery at the same time (HEMS in the Zendure app, an automation or another integration)."
+          }
+        }
+      }
+    },
+    "control_oscillating_calm": {
+      "title": "The battery keeps oscillating, even on Calm",
+      "description": "For the last 10 minutes the battery has kept swinging back and forth, even though the control speed is already set to **Calm**.\n\nThis is almost always caused by a second system controlling the battery at the same time. Check that **HEMS** is turned off in the Zendure app, and that no automation or other integration (such as Omnibattery) controls the battery.\n\nAlso check that the smart meter you selected measures your whole grid connection. This message disappears by itself once the battery has been stable for 10 minutes."
     }
   }
 }

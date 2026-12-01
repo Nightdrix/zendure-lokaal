@@ -20,6 +20,7 @@ from custom_components.zendure_lokaal.regelaar import (
     REGELPROFIELEN,
     Meting,
     RegelInstellingen,
+    Regelkwaliteit,
     afvlakken,
     bereken_doel,
     grenzen,
@@ -246,3 +247,48 @@ class TestPendelen:
         net, wissels = gesloten_lus(SPEED_FAST, cycli=80)
         assert wissels == 0, net
         assert all(-60 <= p <= 60 for p in net[-10:]), net
+
+
+def kwaliteit_na(opdrachten: list[float], stap: float = 3.0) -> tuple[Regelkwaliteit, float]:
+    k = Regelkwaliteit()
+    t = 0.0
+    for o in opdrachten:
+        k.meet(20, o, t)
+        t += stap
+    return k, t - stap
+
+
+class TestRegelkwaliteit:
+    def test_pendelen_wordt_herkend(self) -> None:
+        # Typisch "hunten": elke bijsturing de andere kant op, met grote slagen.
+        k, t = kwaliteit_na([1500, 100, 2400, 0] * 8)
+        assert k.genoeg_gegevens(t)
+        assert k.pendelt(), k.omkeringen_per_minuut
+
+    def test_rustig_bijsturen_is_geen_pendelen(self) -> None:
+        # In stapjes naar 1500 W, dan naar 400 W (waterkoker uit), dan weer stabiel.
+        k, t = kwaliteit_na(
+            [600, 960, 1176, 1305, 1383, 1430, 1450] + [1450] * 10 + [830, 580, 480, 440, 420] + [420] * 10
+        )
+        assert k.genoeg_gegevens(t)
+        assert not k.pendelt(), k.omkeringen_per_minuut
+
+    def test_kleine_schommelingen_tellen_niet(self) -> None:
+        k, _ = kwaliteit_na([1000, 1150, 1000, 1150] * 10)
+        assert not k.pendelt(), k.omkeringen_per_minuut
+
+    def test_eerst_genoeg_gegevens(self) -> None:
+        k = Regelkwaliteit()
+        k.meet(0, 500, 0)
+        assert not k.genoeg_gegevens(10)
+        for t in range(3, 34, 3):
+            k.meet(0, 500, t)
+        assert k.genoeg_gegevens(33)
+        assert not k.genoeg_gegevens(33 + 61)  # al een minuut niets gemeten
+
+    def test_lange_pauze_begint_opnieuw(self) -> None:
+        k, t = kwaliteit_na([1500, 100, 2400, 0] * 8)
+        assert k.pendelt()
+        k.meet(0, 500, t + 300)
+        assert not k.pendelt()
+        assert not k.genoeg_gegevens(t + 300)

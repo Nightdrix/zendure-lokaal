@@ -16,6 +16,7 @@ from homeassistant.util import dt as dt_util
 
 from .api import ZendureClient, ZendureError
 from .const import (
+    AUTO_MODES,
     CONF_CAPACITY,
     CONF_CHARGE_MARGIN,
     CONF_CHARGE_START,
@@ -40,16 +41,26 @@ from .const import (
     DEFAULT_STANDBY_MINUTES,
     DOMAIN,
     ISSUE_HEMS_ACTIVE,
+    ISSUE_OSCILLATING,
+    ISSUE_OSCILLATING_CALM,
     ISSUE_P1_MISSING,
     MAX_FAILED_POLLS,
     MODE_MANUAL,
     MODE_OFF,
     MODE_SMART,
+    OSCILLATING_ISSUE_MINUTES,
     P1_MAX_WAIT_SECONDS,
     P1_STALE_SECONDS,
     P1_TIMEOUT_SECONDS,
+    QUALITY_COLLECTING,
+    QUALITY_IDLE,
+    QUALITY_INACTIVE,
+    QUALITY_LIMITED,
+    QUALITY_OSCILLATING,
+    QUALITY_STABLE,
     REFRESH_COOLDOWN_SECONDS,
     SECTION_ADVANCED,
+    SPEED_CALM,
     SPEED_NORMAL,
     STATUS_CALIBRATING,
     STATUS_CHARGING,
@@ -66,6 +77,7 @@ from .regelaar import (
     STANDBY_OPDRACHT,
     Meting,
     RegelInstellingen,
+    Regelkwaliteit,
     Regelprofiel,
     afvlakken,
     bereken_doel,
@@ -122,6 +134,12 @@ class ZendureCoordinator(DataUpdateCoordinator[ZendureData]):
         self._last_control_write: datetime | None = None
         # Wanneer de batterij voor het laatst stopte, en uit welke richting (+1/-1).
         self._stopped: tuple[datetime, int] | None = None
+        # Regelkwaliteit: pendelt de batterij?
+        self.kwaliteit = Regelkwaliteit()
+        self._toestand: str = QUALITY_INACTIVE
+        self._pendelt_sinds: datetime | None = None
+        self._rustig_sinds: datetime | None = None
+        self._pendel_melding = False
 
     # ------------------------------------------------------------------ helpers
     @property
@@ -239,6 +257,9 @@ class ZendureCoordinator(DataUpdateCoordinator[ZendureData]):
             # Bedrijfsmodus is nog niet hersteld (net opgestart): nog niets doen.
             return
 
+        if mode not in AUTO_MODES:
+            self._toestand = QUALITY_INACTIVE
+
         if mode == MODE_OFF:
             # Uit: niets automatisch. Handmatige knoppen (en de planner) sturen direct.
             self.target = huidige_opdracht(data.ac_mode, data.input_limit, data.output_limit)
@@ -250,6 +271,7 @@ class ZendureCoordinator(DataUpdateCoordinator[ZendureData]):
         p1 = None if reading is None else reading[0]
         self.p1_value = p1
         if reading is None and mode != MODE_MANUAL:
+            self._toestand = QUALITY_INACTIVE
             await self._async_p1_missing(data, now)
             return
         if self._p1_missing_since is not None:
@@ -288,6 +310,7 @@ class ZendureCoordinator(DataUpdateCoordinator[ZendureData]):
                 geblokkeerd=self._geblokkeerde_richting(huidig, now),
                 stabiel=self._stabiel(reading[1] if reading else now),
             )
+            self._meet_kwaliteit(meting, inst, huidig, doel, now)
         self.target = doel
 
         if moet_schrijven(doel, data.ac_mode, data.input_limit, data.output_limit, data.smart_mode):
@@ -405,6 +428,71 @@ class ZendureCoordinator(DataUpdateCoordinator[ZendureData]):
         else:
             ir.async_delete_issue(self.hass, DOMAIN, issue_id)
 
+    # ----------------------------------------------------------- regelkwaliteit
+    def _meet_kwaliteit(self, meting: Meting, inst: RegelInstellingen, huidig: int, doel: int, now: datetime) -> None:
+        """Houd bij of de regeling rustig is of pendelt (alleen als hij echt regelt)."""
+        if not huidig and not doel:
+            self._toestand = QUALITY_IDLE  # niets te doen (drempel, vol/leeg, modus)
+        else:
+            maximaal = (doel > 0 and doel >= inst.max_discharge - 5) or (doel < 0 and -doel >= inst.max_charge - 5)
+            richtpunt = inst.discharge_margin if doel > 0 else -inst.charge_margin if doel < 0 else 0
+            # Op maximaal vermogen telt de afwijking niet mee (meer kan niet), het
+            # heen-en-weer wel: tussen 0 en het maximum pendelen is ook pendelen.
+            afwijking = None if maximaal else meting.p1 - richtpunt
+            self.kwaliteit.meet(afwijking, doel, now.timestamp())
+            self._toestand = QUALITY_LIMITED if maximaal else QUALITY_STABLE
+        self._check_pendelen(now)
+
+    @property
+    def quality(self) -> str:
+        """Regelkwaliteit voor de sensor."""
+        if self.operation not in AUTO_MODES or self._p1_stopped or self._toestand == QUALITY_INACTIVE:
+            return QUALITY_INACTIVE
+        tijd = dt_util.utcnow().timestamp()
+        if self.kwaliteit.genoeg_gegevens(tijd) and self.kwaliteit.pendelt():
+            return QUALITY_OSCILLATING
+        if self._toestand in (QUALITY_LIMITED, QUALITY_IDLE):
+            return self._toestand
+        return QUALITY_STABLE if self.kwaliteit.genoeg_gegevens(tijd) else QUALITY_COLLECTING
+
+    def _check_pendelen(self, now: datetime) -> None:
+        """Pendelt hij al tien minuten? Dan een melding onder Reparaties (met oplossing)."""
+        duur = timedelta(minutes=OSCILLATING_ISSUE_MINUTES)
+        if self.quality == QUALITY_OSCILLATING:
+            self._rustig_sinds = None
+            if self._pendelt_sinds is None:
+                self._pendelt_sinds = now
+            elif now - self._pendelt_sinds >= duur and not self._pendel_melding:
+                al_rustig = self.control_speed == SPEED_CALM
+                _LOGGER.warning(
+                    "De batterij pendelt al %s minuten (regelsnelheid %s)",
+                    OSCILLATING_ISSUE_MINUTES,
+                    self.control_speed,
+                )
+                ir.async_create_issue(
+                    self.hass,
+                    DOMAIN,
+                    self._issue_id(ISSUE_OSCILLATING),
+                    is_fixable=not al_rustig,
+                    severity=ir.IssueSeverity.WARNING,
+                    translation_key=ISSUE_OSCILLATING_CALM if al_rustig else ISSUE_OSCILLATING,
+                    data={"entry_id": self.config_entry.entry_id},
+                )
+                self._pendel_melding = True
+            return
+        self._pendelt_sinds = None
+        if self._pendel_melding:
+            if self._rustig_sinds is None:
+                self._rustig_sinds = now
+            elif now - self._rustig_sinds >= duur:
+                self._verwijder_pendel_melding()
+
+    def _verwijder_pendel_melding(self) -> None:
+        ir.async_delete_issue(self.hass, DOMAIN, self._issue_id(ISSUE_OSCILLATING))
+        self._pendel_melding = False
+        self._pendelt_sinds = None
+        self._rustig_sinds = None
+
     def _issue_id(self, key: str) -> str:
         return f"{key}_{self.config_entry.entry_id}"
 
@@ -417,6 +505,8 @@ class ZendureCoordinator(DataUpdateCoordinator[ZendureData]):
         self._p1_stopped = False
         self._idle_since = None
         self._last_control_write = None  # nieuwe modus: direct mogen bijsturen
+        self.kwaliteit.reset()
+        self._pendelt_sinds = None
         ir.async_delete_issue(self.hass, DOMAIN, self._issue_id(ISSUE_P1_MISSING))
         _LOGGER.info("Bedrijfsmodus: %s -> %s", previous, mode)
 
@@ -435,7 +525,11 @@ class ZendureCoordinator(DataUpdateCoordinator[ZendureData]):
             speed = DEFAULT_CONTROL_SPEED
         if speed != self.control_speed:
             _LOGGER.info("Regelsnelheid: %s -> %s", self.control_speed, speed)
+            # Opnieuw beoordelen met de nieuwe instelling.
+            self.kwaliteit.reset()
+            self._verwijder_pendel_melding()
         self.control_speed = speed
+        self.async_update_listeners()
 
     async def async_set_manual_power(self, value: float) -> None:
         self.manual_power = value

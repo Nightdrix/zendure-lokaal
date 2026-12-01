@@ -68,6 +68,8 @@ OPERATION_MODES: Final = [
     MODE_STORE_SOLAR,
 ]
 START_MODES: Final = [MODE_SMART, MODE_OFF]
+# Modi waarin de batterij zelf naar de meter regelt.
+AUTO_MODES: Final = [MODE_SMART, MODE_SMART_DISCHARGING, MODE_SMART_CHARGING, MODE_STORE_SOLAR]
 
 # Regelsnelheid: hoe snel de regeling bijstuurt (rustig = geen pendelen/"hunten").
 SPEED_CALM: Final = "calm"
@@ -76,6 +78,24 @@ SPEED_FAST: Final = "fast"
 SPEED_DIRECT: Final = "direct"
 CONTROL_SPEEDS: Final = [SPEED_CALM, SPEED_NORMAL, SPEED_FAST, SPEED_DIRECT]
 DEFAULT_CONTROL_SPEED: Final = SPEED_NORMAL
+
+# Regelkwaliteit (sensor): hoe gaat het regelen op dit moment?
+QUALITY_STABLE: Final = "stable"
+QUALITY_OSCILLATING: Final = "oscillating"
+QUALITY_LIMITED: Final = "limited"
+QUALITY_IDLE: Final = "idle"
+QUALITY_INACTIVE: Final = "inactive"
+QUALITY_COLLECTING: Final = "collecting"
+QUALITIES: Final = [
+    QUALITY_STABLE,
+    QUALITY_OSCILLATING,
+    QUALITY_LIMITED,
+    QUALITY_IDLE,
+    QUALITY_INACTIVE,
+    QUALITY_COLLECTING,
+]
+# Zo lang moet de batterij onafgebroken pendelen voordat er een melding komt.
+OSCILLATING_ISSUE_MINUTES: Final = 10
 
 # AC-modus zoals de batterij hem kent.
 AC_MODE_INPUT: Final = "input"
@@ -109,3 +129,5 @@ PLANNER_DOMAIN: Final = "zendure_schedule"
 # Repair-meldingen
 ISSUE_P1_MISSING: Final = "p1_missing"
 ISSUE_HEMS_ACTIVE: Final = "hems_active"
+ISSUE_OSCILLATING: Final = "control_oscillating"
+ISSUE_OSCILLATING_CALM: Final = "control_oscillating_calm"

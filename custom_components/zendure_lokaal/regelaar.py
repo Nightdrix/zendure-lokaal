@@ -179,6 +179,98 @@ def bereken_doel(
     return 0
 
 
+@dataclass
+class Regelkwaliteit:
+    """Houdt bij hoe goed de regeling werkt: rustig, pendelend of te traag.
+
+    Idee uit Omnibattery (eigen uitwerking). Over ongeveer de laatste minuut:
+    - pendelen: hoe vaak per minuut de batterij-opdracht omkeert (meer, dan minder,
+      dan weer meer ...) met een flinke slag. Een regeling die "hunt" doet dat bij
+      elke bijsturing; een rustige regeling bijna nooit.
+    - afwijking: hoe ver de meter gemiddeld van het richtpunt af zit (ter informatie).
+    Alleen bijsturingen waarbij de batterij echt aan het regelen is tellen mee.
+    """
+
+    venster: float = 60.0  # s: over ongeveer zo'n periode wordt gemiddeld
+    # Afgestemd met simulaties: een regeling die "hunt" haalt dit ruim, een batterij die
+    # een pulserende inductiekookplaat volgt (geen regelfout) vrijwel nooit.
+    slag: float = 300.0  # W: kleinere omkeringen tellen niet als pendelen
+    pendel_grens: float = 8.0  # omkeringen per minuut: vanaf hier "pendelt"
+    pauze: float = 120.0  # s zonder metingen: opnieuw beginnen
+    _laatst: float | None = None
+    _start: float = 0.0
+    _afwijking: float = 0.0
+    _omkeringen: float = 0.0
+    _opdracht: float | None = None
+    _keerpunt: float | None = None  # opdracht bij de laatste omkering
+    _richting: int = 0  # +1 = opdracht ging omhoog, -1 = omlaag
+
+    def reset(self) -> None:
+        self._laatst = None
+        self._afwijking = 0.0
+        self._omkeringen = 0.0
+        self._opdracht = None
+        self._keerpunt = None
+        self._richting = 0
+
+    def meet(self, afwijking: float | None, opdracht: float, tijd: float) -> None:
+        """Eén bijsturing: afwijking van de meter (W) en de nieuwe opdracht (W).
+
+        afwijking None = niet meetellen voor de gemiddelde afwijking (bijvoorbeeld
+        omdat de batterij op zijn maximum zit en niet meer kan).
+        """
+        if self._laatst is not None and tijd - self._laatst > self.pauze:
+            self.reset()
+        omgekeerd = self._volg_opdracht(opdracht)
+        if self._laatst is None:
+            self._laatst = self._start = tijd
+            self._afwijking = abs(afwijking or 0.0)
+            return
+        dt = tijd - self._laatst
+        if dt <= 0:
+            return
+        self._laatst = tijd
+        tau = min(self.venster, max(tijd - self._start, dt))  # bij het begin: alles telt even zwaar
+        a = dt / (tau + dt)
+        if afwijking is not None:
+            self._afwijking += a * (abs(afwijking) - self._afwijking)
+        self._omkeringen += a * ((60.0 / dt if omgekeerd else 0.0) - self._omkeringen)
+
+    def _volg_opdracht(self, opdracht: float) -> bool:
+        """True als de opdracht met een flinke slag van richting omkeert."""
+        vorige, self._opdracht = self._opdracht, opdracht
+        if vorige is None:
+            self._keerpunt = opdracht
+            return False
+        if self._keerpunt is None:
+            self._keerpunt = vorige
+        verschil = opdracht - self._keerpunt
+        if abs(verschil) < self.slag:
+            return False
+        richting = 1 if verschil > 0 else -1
+        omgekeerd = self._richting != 0 and richting != self._richting
+        self._richting = richting
+        self._keerpunt = opdracht
+        return omgekeerd
+
+    @property
+    def gemiddelde_afwijking(self) -> float:
+        return self._afwijking
+
+    @property
+    def omkeringen_per_minuut(self) -> float:
+        return self._omkeringen
+
+    def pendelt(self) -> bool:
+        return self._omkeringen >= self.pendel_grens
+
+    def genoeg_gegevens(self, tijd: float) -> bool:
+        """Is er de afgelopen minuut genoeg gemeten voor een oordeel?"""
+        if self._laatst is None or tijd - self._laatst > self.venster:
+            return False
+        return tijd - self._start >= self.venster / 2
+
+
 def grenzen(mode: str, meting: Meting, inst: RegelInstellingen) -> tuple[int, int]:
     """Tussen welke waarden mag de batterij in deze modus staan (- laden, + ontladen)?
 
