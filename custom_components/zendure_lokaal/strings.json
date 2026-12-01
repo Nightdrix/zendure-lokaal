@@ -220,13 +220,50 @@
             "name": "Reversals per minute"
           },
           "average_deviation": {
-            "name": "Average deviation (W)"
+            "name": "Average deviation last minute (W)"
           },
           "control_speed": {
             "name": "Control speed"
           },
           "meter_interval": {
             "name": "Meter refreshes every (s)"
+          }
+        }
+      },
+      "deviation_average": {
+        "name": "Average deviation"
+      },
+      "deviation_max": {
+        "name": "Largest deviation"
+      },
+      "efficiency_week": {
+        "name": "Efficiency (7 days)",
+        "state_attributes": {
+          "energy_in": {
+            "name": "In (kWh)"
+          },
+          "energy_out": {
+            "name": "Out (kWh)"
+          },
+          "energy_stored": {
+            "name": "Net into battery (kWh)"
+          }
+        }
+      },
+      "efficiency_total": {
+        "name": "Efficiency (total)",
+        "state_attributes": {
+          "energy_in": {
+            "name": "In (kWh)"
+          },
+          "energy_out": {
+            "name": "Out (kWh)"
+          },
+          "energy_stored": {
+            "name": "Net into battery (kWh)"
+          },
+          "since": {
+            "name": "Since"
           }
         }
       },

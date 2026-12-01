@@ -23,7 +23,8 @@ Dit bestand gebruikt bewust geen Home Assistant-code, zodat het los te testen is
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from collections import deque
+from dataclasses import dataclass, field
 
 from .const import (
     MODE_MANUAL,
@@ -271,6 +272,40 @@ class Regelkwaliteit:
         if self._laatst is None or tijd - self._laatst > self.venster:
             return False
         return tijd - self._start >= self.venster / 2
+
+
+@dataclass
+class Afwijkingen:
+    """Hoe ver de meter van het richtpunt af zat, over de laatste minuten (voor de diagnose).
+
+    Alleen metingen waarbij de batterij echt aan het regelen is tellen mee: niet als hij
+    op zijn maximale vermogen zit (meer kan hij niet), en niet als hij stilstaat
+    (startdrempel, accu vol of leeg).
+    """
+
+    venster: float = 300.0  # s
+    _metingen: deque[tuple[float, float]] = field(default_factory=deque)
+
+    def reset(self) -> None:
+        self._metingen.clear()
+
+    def meet(self, afwijking: float, tijd: float) -> None:
+        self._metingen.append((tijd, abs(afwijking)))
+        self._vergeet(tijd)
+
+    def _vergeet(self, tijd: float) -> None:
+        while self._metingen and tijd - self._metingen[0][0] > self.venster:
+            self._metingen.popleft()
+
+    def gemiddelde(self, tijd: float) -> float | None:
+        self._vergeet(tijd)
+        if not self._metingen:
+            return None
+        return sum(a for _, a in self._metingen) / len(self._metingen)
+
+    def grootste(self, tijd: float) -> float | None:
+        self._vergeet(tijd)
+        return max((a for _, a in self._metingen), default=None)
 
 
 def grenzen(mode: str, meting: Meting, inst: RegelInstellingen) -> tuple[int, int]:

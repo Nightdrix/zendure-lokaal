@@ -53,6 +53,29 @@ def _quality_attrs(c: ZendureCoordinator) -> dict[str, Any]:
     }
 
 
+def _rendement(periode: str) -> Callable[[ZendureCoordinator], float | None]:
+    def waarde(c: ZendureCoordinator) -> float | None:
+        r = c.rendement_teller(periode).rendement()
+        return None if r is None else round(r * 100, 1)
+
+    return waarde
+
+
+def _rendement_attrs(periode: str) -> Callable[[ZendureCoordinator], dict[str, Any]]:
+    def attrs(c: ZendureCoordinator) -> dict[str, Any]:
+        t = c.rendement_teller(periode)
+        uit = {
+            "energy_in": round(t.erin, 2),
+            "energy_out": round(t.eruit, 2),
+            "energy_stored": round(t.opgeslagen, 2),
+        }
+        if periode == "totaal":
+            uit["since"] = c.rendement.sinds
+        return uit
+
+    return attrs
+
+
 def _available_kwh(c: ZendureCoordinator) -> float:
     d = c.data
     return round(max(0.0, d.soc - d.soc_min) / 100 * c.capacity_kwh, 2)
@@ -111,6 +134,40 @@ SENSORS: tuple[ZendureSensorDescription, ...] = (
         attrs_fn=_quality_attrs,
     ),
     ZendureSensorDescription(
+        key="deviation_average",
+        translation_key="deviation_average",
+        icon="mdi:approximately-equal",
+        device_class=SensorDeviceClass.POWER,
+        native_unit_of_measurement=UnitOfPower.WATT,
+        state_class=SensorStateClass.MEASUREMENT,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        value_fn=lambda c: c.afwijking("gemiddeld"),
+    ),
+    ZendureSensorDescription(
+        key="deviation_max",
+        translation_key="deviation_max",
+        icon="mdi:arrow-expand-vertical",
+        device_class=SensorDeviceClass.POWER,
+        native_unit_of_measurement=UnitOfPower.WATT,
+        state_class=SensorStateClass.MEASUREMENT,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        value_fn=lambda c: c.afwijking("grootste"),
+    ),
+    *(
+        ZendureSensorDescription(
+            key=f"efficiency_{periode}",
+            translation_key=f"efficiency_{periode}",
+            icon="mdi:battery-sync",
+            native_unit_of_measurement=PERCENTAGE,
+            state_class=SensorStateClass.MEASUREMENT,
+            suggested_display_precision=1,
+            entity_category=EntityCategory.DIAGNOSTIC,
+            value_fn=_rendement(sleutel),
+            attrs_fn=_rendement_attrs(sleutel),
+        )
+        for periode, sleutel in (("week", "week"), ("total", "totaal"))
+    ),
+    ZendureSensorDescription(
         key="battery_power",
         translation_key="battery_power",
         device_class=SensorDeviceClass.POWER,
@@ -135,6 +192,7 @@ SENSORS: tuple[ZendureSensorDescription, ...] = (
         device_class=SensorDeviceClass.POWER,
         native_unit_of_measurement=UnitOfPower.WATT,
         state_class=SensorStateClass.MEASUREMENT,
+        entity_category=EntityCategory.DIAGNOSTIC,
         value_fn=lambda c: c.target,
     ),
     ZendureSensorDescription(
@@ -180,6 +238,7 @@ SENSORS: tuple[ZendureSensorDescription, ...] = (
         device_class=SensorDeviceClass.TEMPERATURE,
         native_unit_of_measurement=UnitOfTemperature.CELSIUS,
         state_class=SensorStateClass.MEASUREMENT,
+        entity_category=EntityCategory.DIAGNOSTIC,
         value_fn=lambda c: deci_kelvin_to_celsius(c.data.props.get("hyperTmp")),
         exists_fn=_has("hyperTmp"),
     ),
@@ -288,9 +347,14 @@ class ZendureSensor(ZendureEntity, SensorEntity):
 
 
 class ZendureEnergySensor(ZendureEntity, RestoreSensor):
-    """Telt vermogen op tot kWh (trapeziumregel). Blijft bewaard na herstart."""
+    """Telt vermogen op tot kWh (trapeziumregel). Blijft bewaard na herstart.
+
+    Onder Diagnostisch, zodat de apparaatpagina kort blijft. Het Energie-dashboard
+    kan ze gewoon blijven gebruiken.
+    """
 
     entity_description: EnergyDescription
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
     _attr_device_class = SensorDeviceClass.ENERGY
     _attr_state_class = SensorStateClass.TOTAL_INCREASING
     _attr_native_unit_of_measurement = UnitOfEnergy.KILO_WATT_HOUR

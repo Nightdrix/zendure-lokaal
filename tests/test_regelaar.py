@@ -18,6 +18,7 @@ from custom_components.zendure_lokaal.const import (
 )
 from custom_components.zendure_lokaal.regelaar import (
     REGELPROFIELEN,
+    Afwijkingen,
     Meting,
     RegelInstellingen,
     Regelkwaliteit,
@@ -301,3 +302,21 @@ class TestRegelkwaliteit:
         k.meet(0, 500, t + 300)
         assert not k.pendelt()
         assert not k.genoeg_gegevens(t + 300)
+
+
+class TestAfwijkingen:
+    def test_gemiddelde_en_grootste_over_vijf_minuten(self) -> None:
+        a = Afwijkingen()
+        assert a.gemiddelde(0) is None and a.grootste(0) is None
+        for t, afwijking in enumerate([40, -60, 20, -800, 0]):
+            a.meet(afwijking, t * 10)
+        assert a.gemiddelde(40) == pytest.approx(184)  # (40 + 60 + 20 + 800 + 0) / 5
+        assert a.grootste(40) == 800  # teruglevering telt net zo goed als afname
+        # Vijf minuten later zijn de oude metingen vergeten.
+        a.meet(10, 340)
+        assert a.grootste(340) == 10
+        assert a.gemiddelde(700) is None
+        a.meet(30, 700)
+        a.reset()
+        assert a.grootste(700) is None
+

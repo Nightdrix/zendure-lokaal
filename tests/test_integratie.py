@@ -4,12 +4,17 @@ from __future__ import annotations
 
 import itertools
 import random
+from collections.abc import Iterator
 from datetime import timedelta
+from pathlib import Path
+from typing import Any
 
 import pytest
+import yaml
 from freezegun.api import FrozenDateTimeFactory
 from homeassistant.components.repairs import repairs_flow_manager
 from homeassistant.components.repairs.issue_handler import async_process_repairs_platforms
+from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant, State
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers import issue_registry as ir
@@ -699,3 +704,153 @@ async def test_situatie_schoonvader_meter_elke_10_seconden(
     assert len(fake.writes) <= 12, fake.writes
     assert all(-60 <= p <= 80 for p in meter[-60:]), meter[-60:]
     assert hass.states.get(eid(hass, "sensor", "control_quality")).state != "oscillating"
+
+
+def entiteiten_in(kaart: Any) -> Iterator[str]:
+    """Alle entity-id's die ergens in een dashboard genoemd worden."""
+    if isinstance(kaart, dict):
+        for sleutel, waarde in kaart.items():
+            if sleutel == "entity" and isinstance(waarde, str):
+                yield waarde
+            else:
+                yield from entiteiten_in(waarde)
+    elif isinstance(kaart, list):
+        for waarde in kaart:
+            yield from entiteiten_in(waarde)
+
+
+@pytest.mark.parametrize("bestand", ["dashboard_voorbeeld.yaml", "dashboard_met_planner.yaml"])
+async def test_voorbeeld_dashboards_kloppen(
+    hass: HomeAssistant, fake: FakeZendure, fake_server: str, bestand: str
+) -> None:
+    """Elke kaart in de voorbeeld-dashboards wijst naar een entiteit die echt bestaat (Nederlandse namen)."""
+    hass.config.language = "nl"
+    await koppel(hass, fake_server, fake)
+    dashboard = yaml.safe_load((Path(__file__).parents[1] / bestand).read_text(encoding="utf-8"))
+
+    # Twee tabbladen: de batterij, en een tandwiel met de instellingen.
+    assert [(v["path"], v["icon"]) for v in dashboard["views"]] == [
+        ("thuisbatterij", "mdi:home-battery"),
+        ("instellingen", "mdi:cog"),
+    ]
+    instellingen = set(entiteiten_in(dashboard["views"][1]))
+    assert "select.solarflow_3000_mix_ac_regelsnelheid" in instellingen
+    assert "number.solarflow_3000_mix_ac_regelstap" in instellingen
+
+    ids = set(entiteiten_in(dashboard))
+    assert len(ids) > 20
+    ontbreekt = sorted(i for i in ids if hass.states.get(i) is None)
+    assert not ontbreekt, ontbreekt
+
+
+async def test_apparaatpagina_blijft_overzichtelijk(hass: HomeAssistant, fake: FakeZendure, fake_server: str) -> None:
+    """Interne en tel-sensoren staan onder Diagnostisch, zodat Configuratie hoger op de pagina staat."""
+    entry = await koppel(hass, fake_server, fake)
+    registry = er.async_get(hass)
+    for key in ("target_power", "temperature", "energy_charged", "energy_discharged", "energy_home", "energy_grid"):
+        assert registry.async_get(eid(hass, "sensor", key)).entity_category is EntityCategory.DIAGNOSTIC, key
+    for key in ("electric_level", "status", "control_quality", "battery_power"):
+        assert registry.async_get(eid(hass, "sensor", key)).entity_category is None, key
+
+    batterij = registry.async_get(eid(hass, "sensor", "electric_level")).device_id
+    sensoren = [
+        e.entity_id
+        for e in er.async_entries_for_config_entry(registry, entry.entry_id)
+        if e.domain in ("sensor", "binary_sensor")
+        and e.device_id == batterij
+        and e.entity_category is None
+        and not e.disabled
+    ]
+    assert len(sensoren) <= 14, sensoren
+
+
+async def test_afwijking_van_de_meter(
+    hass: HomeAssistant, fake: FakeZendure, fake_server: str, freezer: FrozenDateTimeFactory
+) -> None:
+    """Diagnose: gemiddelde en grootste afwijking van de meter over de laatste 5 minuten."""
+    hass.config.language = "nl"
+    fake.house_load = 900
+    entry = await koppel(hass, fake_server, fake)
+    coordinator = entry.runtime_data
+    gemiddeld = "sensor.solarflow_3000_mix_ac_gemiddelde_afwijking"
+    grootste = "sensor.solarflow_3000_mix_ac_grootste_afwijking"
+    registry = er.async_get(hass)
+    for entity_id in (gemiddeld, grootste):
+        assert registry.async_get(entity_id).entity_category is EntityCategory.DIAGNOSTIC
+        assert hass.states.get(entity_id).attributes["unit_of_measurement"] == "W"
+
+    geschiedenis: list[float] = []
+    await per_seconde(hass, fake, coordinator, 60, freezer, geschiedenis)
+    fake.house_load = 1500  # waterkoker aan: even een flinke afwijking
+    await per_seconde(hass, fake, coordinator, 30, freezer, geschiedenis)
+    assert float(hass.states.get(grootste).state) >= 400
+    await per_seconde(hass, fake, coordinator, 360, freezer, geschiedenis)
+    # Vijf minuten later is dat vergeten en regelt hij rustig rond nul.
+    gem, max_ = float(hass.states.get(gemiddeld).state), float(hass.states.get(grootste).state)
+    assert 0 <= gem <= max_
+    assert gem <= 50
+    assert max_ <= 150
+
+    # Meer verbruik dan de batterij kan leveren: dat telt niet als afwijking.
+    fake.house_load = fake.discharge_max + 1500
+    await per_seconde(hass, fake, coordinator, 360, freezer, geschiedenis)
+    assert hass.states.get(eid(hass, "sensor", "control_quality")).state == "limited"
+    assert hass.states.get(grootste).state == "unknown"
+
+    # Andere regelsnelheid: opnieuw meten.
+    fake.house_load = 900
+    await per_seconde(hass, fake, coordinator, 120, freezer, geschiedenis)
+    assert hass.states.get(gemiddeld).state != "unknown"
+    await coordinator.async_set_control_speed("calm")
+    await hass.async_block_till_done()
+    assert hass.states.get(gemiddeld).state == "unknown"
+
+
+async def test_instellingen_tonen_hun_getal(hass: HomeAssistant, fake: FakeZendure, fake_server: str) -> None:
+    """Invulvak in plaats van schuifje: dan verbergt Home Assistant het getal niet in een smalle kolom."""
+    await koppel(hass, fake_server, fake)
+    for key in ("control_step", "control_max_step", "control_deadband", "control_reaction_time",
+                "control_direction_pause", "soc_set", "min_soc"):
+        assert hass.states.get(eid(hass, "number", key)).attributes["mode"] == "box", key
+
+
+async def test_rendement_week_en_totaal(
+    hass: HomeAssistant, fake: FakeZendure, fake_server: str, freezer: FrozenDateTimeFactory
+) -> None:
+    """Laden en weer ontladen: het rendement klopt met de nep-batterij (95 % heen, 95 % terug)."""
+    hass.config.language = "nl"
+    entry = await koppel(hass, fake_server, fake)
+    coordinator = entry.runtime_data
+    week = "sensor.solarflow_3000_mix_ac_rendement_7_dagen"
+    totaal = "sensor.solarflow_3000_mix_ac_rendement_totaal"
+    assert hass.states.get(week).state == "unknown"  # nog niets door de batterij gegaan
+
+    async def uren(aantal: float) -> None:
+        for _ in range(round(aantal * 60)):
+            fake.step(60)
+            freezer.tick(timedelta(seconds=60))
+            zet_p1(hass, fake)
+            await coordinator.async_refresh()
+            await hass.async_block_till_done()
+
+    await coordinator.async_set_operation("manual")
+    await coordinator.async_set_manual_power(-1000)  # laden
+    await uren(3)
+    await coordinator.async_set_manual_power(1000)  # ontladen
+    await uren(1.5)
+    # Halverwege: wat nog in de accu zit telt mee.
+    assert float(hass.states.get(week).state) == pytest.approx(90.25, abs=1)
+    await uren(1.5)
+    assert float(hass.states.get(week).state) == pytest.approx(90.25, abs=1)
+    state = hass.states.get(totaal)
+    assert float(state.state) == pytest.approx(90.25, abs=1)
+    assert state.attributes["energy_in"] == pytest.approx(3, abs=0.1)
+    assert state.attributes["since"]
+    assert er.async_get(hass).async_get(totaal).entity_category is EntityCategory.DIAGNOSTIC
+
+    # Na een herstart is het er nog.
+    voor = hass.states.get(totaal).state
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+    assert hass.states.get(totaal).state == voor
+

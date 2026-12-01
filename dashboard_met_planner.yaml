@@ -8,9 +8,13 @@
 #
 # Gebruik:
 #  1. Instellingen -> Dashboards -> Dashboard toevoegen -> "Nieuw dashboard vanaf nul".
+#     Kies als pictogram mdi:home-battery, dan staat er een batterijtje in de zijbalk.
 #  2. Open het nieuwe dashboard -> potloodje (bewerken) -> ⋮ -> "Ruwe configuratie-editor".
 #  3. Selecteer ALLES wat er staat (Ctrl+A), plak deze tekst eroverheen en klik op Opslaan.
 #  4. Ververs de pagina met Ctrl+F5.
+#
+# Het dashboard heeft twee tabbladen: de batterij met de planner, en een tandwiel met alle
+# instellingen (regelsnelheid, schuifjes om de regeling fijn af te stellen, laadgrenzen).
 #
 # Heet jouw batterij anders? Vervang dan overal "solarflow_3000_mix_ac" door jouw naam
 # (Zoeken en vervangen: Ctrl+H).
@@ -32,7 +36,10 @@ views:
             # Zet op true als je de Nord Pool-integratie (dynamische prijzen) gebruikt.
             dynamische_energieprijzen: false
             default_power: 500
-            max_power: 2400
+            # Hoogste vermogen op de schuif van de planner. SolarFlow 3000 Mix AC+: 3000.
+            # Andere batterij? Neem de waarde van de sensor "Max. ontlaadvermogen apparaat"
+            # (apparaatpagina, onder Diagnostisch), bijvoorbeeld 2400.
+            max_power: 3000
             grid_options:
               columns: full
       # --------------------------------------------------------------- batterij
@@ -61,31 +68,8 @@ views:
             grid_options:
               columns: 12
           - type: tile
-            entity: select.solarflow_3000_mix_ac_regelsnelheid
-            name: Regelsnelheid
-            features:
-              - type: select-options
-            grid_options:
-              columns: 12
-          - type: tile
             entity: sensor.solarflow_3000_mix_ac_regelkwaliteit
             name: Regelkwaliteit
-          - type: entities
-            title: Regeling fijn afstellen
-            show_header_toggle: false
-            entities:
-              - entity: number.solarflow_3000_mix_ac_regelstap
-                name: Regelstap
-              - entity: number.solarflow_3000_mix_ac_maximale_stap
-                name: Maximale stap
-              - entity: number.solarflow_3000_mix_ac_dode_zone
-                name: Dode zone
-              - entity: number.solarflow_3000_mix_ac_reactietijd_batterij
-                name: Reactietijd batterij
-              - entity: number.solarflow_3000_mix_ac_pauze_bij_wisselen_laden_ontladen
-                name: Pauze bij wisselen
-            grid_options:
-              columns: 12
           - type: tile
             entity: sensor.solarflow_3000_mix_ac_status
             name: Status
@@ -132,6 +116,12 @@ views:
           - type: tile
             entity: sensor.solarflow_3000_mix_ac_energie_ontladen
             name: Ontladen
+          - type: tile
+            entity: sensor.solarflow_3000_mix_ac_rendement_7_dagen
+            name: Rendement (7 dagen)
+          - type: tile
+            entity: sensor.solarflow_3000_mix_ac_rendement_totaal
+            name: Rendement (totaal)
       # -------------------------------------------------------------- grafieken
       - type: grid
         cards:
@@ -158,3 +148,138 @@ views:
             grid_options:
               columns: full
               rows: 4
+
+  # ============================================== tabblad 2: instellingen (tandwiel)
+  - title: Instellingen
+    path: instellingen
+    icon: mdi:cog
+    type: sections
+    max_columns: 3
+    sections:
+      # --------------------------------------------------------------- regeling
+      - type: grid
+        cards:
+          - type: heading
+            heading: Regeling
+            icon: mdi:tune-variant
+          - type: tile
+            entity: select.solarflow_3000_mix_ac_regelsnelheid
+            name: Regelsnelheid
+            features:
+              - type: select-options
+            grid_options:
+              columns: 12
+          - type: tile
+            entity: sensor.solarflow_3000_mix_ac_regelkwaliteit
+            name: Regelkwaliteit
+            grid_options:
+              columns: 12
+          - type: tile
+            entity: sensor.solarflow_3000_mix_ac_gemiddelde_afwijking
+            name: Gem. afwijking (5 min)
+          - type: tile
+            entity: sensor.solarflow_3000_mix_ac_grootste_afwijking
+            name: Grootste afw. (5 min)
+          - type: heading
+            heading: Fijn afstellen
+            heading_style: subtitle
+          - type: tile
+            entity: number.solarflow_3000_mix_ac_regelstap
+            name: Regelstap
+            features:
+              - type: numeric-input
+                style: slider
+            grid_options:
+              columns: 6
+          - type: tile
+            entity: number.solarflow_3000_mix_ac_maximale_stap
+            name: Maximale stap
+            features:
+              - type: numeric-input
+                style: slider
+            grid_options:
+              columns: 6
+          - type: tile
+            entity: number.solarflow_3000_mix_ac_dode_zone
+            name: Dode zone
+            features:
+              - type: numeric-input
+                style: slider
+            grid_options:
+              columns: 6
+          - type: tile
+            entity: number.solarflow_3000_mix_ac_reactietijd_batterij
+            name: Reactietijd batterij
+            features:
+              - type: numeric-input
+                style: slider
+            grid_options:
+              columns: 6
+          - type: tile
+            entity: number.solarflow_3000_mix_ac_pauze_bij_wisselen_laden_ontladen
+            name: Pauze bij wisselen
+            features:
+              - type: numeric-input
+                style: slider
+            grid_options:
+              columns: 6
+      # ------------------------------------------- effect van de instellingen
+      - type: grid
+        column_span: 2
+        cards:
+          - type: heading
+            heading: Zo regelt hij nu
+            icon: mdi:chart-bell-curve
+          - type: history-graph
+            title: Slimme meter en accu (laatste half uur)
+            hours_to_show: 0.5
+            entities:
+              - entity: sensor.solarflow_3000_mix_ac_netvermogen_p1
+                name: Slimme meter (P1)
+              - entity: sensor.solarflow_3000_mix_ac_accuvermogen_ontladen_laden
+                name: Accu
+            grid_options:
+              columns: full
+              rows: 6
+          - type: history-graph
+            title: Afwijking van de meter (laatste 6 uur)
+            hours_to_show: 6
+            entities:
+              - entity: sensor.solarflow_3000_mix_ac_gemiddelde_afwijking
+                name: Gemiddeld (5 min)
+              - entity: sensor.solarflow_3000_mix_ac_grootste_afwijking
+                name: Grootste (5 min)
+            grid_options:
+              columns: full
+              rows: 4
+      # --------------------------------------------------------------- batterij
+      - type: grid
+        cards:
+          - type: heading
+            heading: Batterij
+            icon: mdi:home-battery-outline
+          - type: tile
+            entity: number.solarflow_3000_mix_ac_maximaal_laadniveau
+            name: Maximaal laadniveau
+            features:
+              - type: numeric-input
+                style: slider
+            grid_options:
+              columns: 12
+          - type: tile
+            entity: number.solarflow_3000_mix_ac_minimaal_laadniveau
+            name: Minimaal laadniveau
+            features:
+              - type: numeric-input
+                style: slider
+            grid_options:
+              columns: 12
+          - type: entities
+            show_header_toggle: false
+            entities:
+              - entity: switch.solarflow_3000_mix_ac_zonnestroom_terugleveren_als_accu_vol_is
+                name: Zonnestroom terugleveren als accu vol is
+              - entity: button.solarflow_3000_mix_ac_koppel_aan_energienerds_planner
+                name: Koppel aan Energienerds-planner
+            grid_options:
+              columns: 12

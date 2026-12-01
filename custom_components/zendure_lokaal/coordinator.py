@@ -15,6 +15,7 @@ from homeassistant.const import STATE_UNAVAILABLE, STATE_UNKNOWN
 from homeassistant.core import Event, EventStateChangedData, HomeAssistant, callback
 from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.debounce import Debouncer
+from homeassistant.helpers.storage import Store
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 from homeassistant.util import dt as dt_util
 
@@ -81,6 +82,7 @@ from .models import ZendureData
 from .regelaar import (
     REGELPROFIELEN,
     STANDBY_OPDRACHT,
+    Afwijkingen,
     Meting,
     RegelInstellingen,
     Regelkwaliteit,
@@ -92,10 +94,18 @@ from .regelaar import (
     moet_schrijven,
     opdracht,
 )
+from .rendement import Rendement, Teller
 
 _LOGGER = logging.getLogger(__name__)
 
 type ZendureConfigEntry = ConfigEntry[ZendureCoordinator]
+
+
+RENDEMENT_BEWAAR_SECONDS = 300
+
+
+def rendement_store(hass: HomeAssistant, entry_id: str) -> Store[dict[str, Any]]:
+    return Store(hass, 1, f"{DOMAIN}.{entry_id}.rendement")
 
 
 def entry_settings(entry: ConfigEntry) -> dict[str, Any]:
@@ -124,6 +134,9 @@ class ZendureCoordinator(DataUpdateCoordinator[ZendureData]):
             request_refresh_debouncer=Debouncer(hass, _LOGGER, cooldown=REFRESH_COOLDOWN_SECONDS, immediate=True),
         )
         self.client = client
+        # Rendement (7 dagen en totaal); bewaard in .storage, zodat het een herstart overleeft.
+        self.rendement = Rendement()
+        self._rendement_store: Store[dict[str, Any]] = rendement_store(hass, entry.entry_id)
         # None = nog niet hersteld na een herstart; dan sturen we nog niets aan.
         self.operation: str | None = None
         self.start_mode: str = self.settings.get(CONF_START_MODE, MODE_SMART)
@@ -142,6 +155,9 @@ class ZendureCoordinator(DataUpdateCoordinator[ZendureData]):
         self._stopped: tuple[datetime, int] | None = None
         # Regelkwaliteit: pendelt de batterij?
         self.kwaliteit = Regelkwaliteit()
+        # Afwijking van de meter (gemiddeld en grootste, laatste 5 minuten) voor de diagnose.
+        self.afwijkingen = Afwijkingen()
+        self._richtpunt: float = 0.0
         # Eigen regelwaarden (Regelsnelheid: Aangepast); begint als kopie van Normaal.
         self.custom_profiel: Regelprofiel = REGELPROFIELEN[SPEED_NORMAL]
         # Wanneer de meter de laatste keren een nieuwe waarde gaf (om zijn interval te meten).
@@ -253,6 +269,7 @@ class ZendureCoordinator(DataUpdateCoordinator[ZendureData]):
         new_state = event.data.get("new_state")
         if new_state is not None and (not self._p1_tijden or new_state.last_changed > self._p1_tijden[-1]):
             self._p1_tijden.append(new_state.last_changed)
+        self._meet_afwijking()
         if self.operation in (None, MODE_OFF, MODE_MANUAL):
             return
         self.hass.async_create_task(self.async_request_refresh())
@@ -275,6 +292,7 @@ class ZendureCoordinator(DataUpdateCoordinator[ZendureData]):
 
         self._failed = 0
         data = ZendureData.from_report(report)
+        self._meet_rendement(data)
         try:
             await self._async_regel(data)
         except ZendureError as err:
@@ -282,6 +300,28 @@ class ZendureCoordinator(DataUpdateCoordinator[ZendureData]):
         self.status = self._bepaal_status(data)
         self._check_hems(data)
         return data
+
+    # -------------------------------------------------------------- rendement
+    async def async_laad_rendement(self) -> None:
+        self.rendement = Rendement.van_dict(await self._rendement_store.async_load())
+
+    async def async_bewaar_rendement(self) -> None:
+        await self._rendement_store.async_save(self.rendement.naar_dict())
+
+    def _meet_rendement(self, data: ZendureData) -> None:
+        """Elke uitlezing: wat ging erin (net + zon), wat eruit (huis + off-grid), wat in de accu."""
+        off_grid = data.get("gridOffPower")  # + = stopcontact levert, - = er komt iets binnen
+        erin = data.grid_input + data.solar_power + max(0.0, -off_grid)
+        eruit = data.home_output + max(0.0, off_grid)
+        nu = dt_util.now()
+        self.rendement.meet(erin, eruit, data.charge_power - data.discharge_power, nu.timestamp(), nu.date())
+        self._rendement_store.async_delay_save(self.rendement.naar_dict, RENDEMENT_BEWAAR_SECONDS)
+
+    def rendement_teller(self, periode: str) -> Teller:
+        """'week' = de laatste 7 dagen, anders alles sinds het begin."""
+        if periode == "week":
+            return self.rendement.week(dt_util.now().date())
+        return self.rendement.totaal
 
     # ---------------------------------------------------------------- regelen
     async def _async_regel(self, data: ZendureData) -> None:
@@ -470,14 +510,40 @@ class ZendureCoordinator(DataUpdateCoordinator[ZendureData]):
         if not huidig and not doel:
             self._toestand = QUALITY_IDLE  # niets te doen (drempel, vol/leeg, modus)
         else:
-            maximaal = (doel > 0 and doel >= inst.max_discharge - 5) or (doel < 0 and -doel >= inst.max_charge - 5)
+            # Wil de regeling meer dan de batterij kan? Kijk naar de wens, niet naar het doel:
+            # door de dode zone blijft het doel soms net onder het maximum hangen.
+            wens = self.wish
+            maximaal = (wens > 0 and wens >= inst.max_discharge - 5) or (wens < 0 and -wens >= inst.max_charge - 5)
             richtpunt = inst.discharge_margin if doel > 0 else -inst.charge_margin if doel < 0 else 0
             # Op maximaal vermogen telt de afwijking niet mee (meer kan niet), het
             # heen-en-weer wel: tussen 0 en het maximum pendelen is ook pendelen.
             afwijking = None if maximaal else meting.p1 - richtpunt
             self.kwaliteit.meet(afwijking, doel, now.timestamp())
             self._toestand = QUALITY_LIMITED if maximaal else QUALITY_STABLE
+            self._richtpunt = richtpunt
         self._check_pendelen(now)
+
+    def _meet_afwijking(self) -> None:
+        """Nieuwe meterstand: hoe ver zit hij van het richtpunt? Alleen als de batterij regelt.
+
+        Bij elke meterstand, ook als de regeling er niet op reageert (omdat hij nog op de
+        batterij wacht): dan is de afwijking op het net er net zo goed.
+        """
+        if self.operation not in AUTO_MODES or self._p1_stopped or self._toestand != QUALITY_STABLE:
+            return
+        if (p1 := self.read_p1()) is not None:
+            self.afwijkingen.meet(p1 - self._richtpunt, dt_util.utcnow().timestamp())
+
+    def afwijking(self, soort: str) -> int | None:
+        """Gemiddelde of grootste afwijking (W) over de laatste 5 minuten, of None."""
+        tijd = dt_util.utcnow().timestamp()
+        waarde = self.afwijkingen.gemiddelde(tijd) if soort == "gemiddeld" else self.afwijkingen.grootste(tijd)
+        return None if waarde is None else round(waarde)
+
+    def _opnieuw_beoordelen(self) -> None:
+        """Andere instelling: regelkwaliteit en afwijking opnieuw meten."""
+        self.kwaliteit.reset()
+        self.afwijkingen.reset()
 
     @property
     def quality(self) -> str:
@@ -541,7 +607,7 @@ class ZendureCoordinator(DataUpdateCoordinator[ZendureData]):
         self._p1_stopped = False
         self._idle_since = None
         self._last_control_write = None  # nieuwe modus: direct mogen bijsturen
-        self.kwaliteit.reset()
+        self._opnieuw_beoordelen()
         self._pendelt_sinds = None
         ir.async_delete_issue(self.hass, DOMAIN, self._issue_id(ISSUE_P1_MISSING))
         _LOGGER.info("Bedrijfsmodus: %s -> %s", previous, mode)
@@ -562,7 +628,7 @@ class ZendureCoordinator(DataUpdateCoordinator[ZendureData]):
         if speed != self.control_speed:
             _LOGGER.info("Regelsnelheid: %s -> %s", self.control_speed, speed)
             # Opnieuw beoordelen met de nieuwe instelling.
-            self.kwaliteit.reset()
+            self._opnieuw_beoordelen()
             self._verwijder_pendel_melding()
         self.control_speed = speed
         self.async_update_listeners()
@@ -574,7 +640,7 @@ class ZendureCoordinator(DataUpdateCoordinator[ZendureData]):
         if self.control_speed != SPEED_CUSTOM:
             await self.async_set_control_speed(SPEED_CUSTOM)
         else:
-            self.kwaliteit.reset()
+            self._opnieuw_beoordelen()
             self.async_update_listeners()
 
     def herstel_regelwaarde(self, veld: str, waarde: float) -> None:

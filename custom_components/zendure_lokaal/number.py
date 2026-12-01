@@ -78,7 +78,7 @@ NUMBERS: tuple[ZendureNumberDescription, ...] = (
         native_min_value=0,
         native_max_value=100,
         native_step=1,
-        mode=NumberMode.SLIDER,
+        mode=NumberMode.BOX,  # invulvak: dan zie je het getal ook in een smalle kolom
         entity_category=EntityCategory.CONFIG,
         value_fn=lambda d: d.soc_max,
         write_fn=lambda v: {"socSet": int(round(v * 10))},
@@ -91,7 +91,7 @@ NUMBERS: tuple[ZendureNumberDescription, ...] = (
         native_min_value=0,
         native_max_value=100,
         native_step=1,
-        mode=NumberMode.SLIDER,
+        mode=NumberMode.BOX,
         entity_category=EntityCategory.CONFIG,
         value_fn=lambda d: d.soc_min,
         write_fn=lambda v: {"minSoc": int(round(v * 10))},
@@ -204,7 +204,10 @@ class RegelwaardeNumber(ZendureEntity, RestoreNumber):
 
     entity_description: RegelwaardeDescription
     _attr_entity_category = EntityCategory.CONFIG
-    _attr_mode = NumberMode.SLIDER
+    # Invulvak in plaats van schuifje: Home Assistant verbergt het getal naast een schuifje
+    # als de kolom smal is (zoals op de apparaatpagina op een laptop). Op het dashboard
+    # staan ze als tegel met schuifje én getal.
+    _attr_mode = NumberMode.BOX
 
     def __init__(self, coordinator: ZendureCoordinator, description: RegelwaardeDescription) -> None:
         super().__init__(coordinator, description.key)

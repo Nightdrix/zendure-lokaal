@@ -220,13 +220,50 @@
             "name": "Omkeringen per minuut"
           },
           "average_deviation": {
-            "name": "Gemiddelde afwijking (W)"
+            "name": "Gemiddelde afwijking laatste minuut (W)"
           },
           "control_speed": {
             "name": "Regelsnelheid"
           },
           "meter_interval": {
             "name": "Meter ververst elke (s)"
+          }
+        }
+      },
+      "deviation_average": {
+        "name": "Gemiddelde afwijking"
+      },
+      "deviation_max": {
+        "name": "Grootste afwijking"
+      },
+      "efficiency_week": {
+        "name": "Rendement (7 dagen)",
+        "state_attributes": {
+          "energy_in": {
+            "name": "Erin (kWh)"
+          },
+          "energy_out": {
+            "name": "Eruit (kWh)"
+          },
+          "energy_stored": {
+            "name": "Netto de accu in (kWh)"
+          }
+        }
+      },
+      "efficiency_total": {
+        "name": "Rendement (totaal)",
+        "state_attributes": {
+          "energy_in": {
+            "name": "Erin (kWh)"
+          },
+          "energy_out": {
+            "name": "Eruit (kWh)"
+          },
+          "energy_stored": {
+            "name": "Netto de accu in (kWh)"
+          },
+          "since": {
+            "name": "Sinds"
           }
         }
       },

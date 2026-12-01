@@ -12,7 +12,7 @@ from homeassistant.helpers.event import async_track_state_change_event
 
 from .api import ZendureClient
 from .const import CONF_HOST, DOMAIN
-from .coordinator import ZendureConfigEntry, ZendureCoordinator
+from .coordinator import ZendureConfigEntry, ZendureCoordinator, rendement_store
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -30,6 +30,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ZendureConfigEntry) -> b
     """Batterij koppelen."""
     client = ZendureClient(async_get_clientsession(hass), entry.data[CONF_HOST])
     coordinator = ZendureCoordinator(hass, entry, client)
+    await coordinator.async_laad_rendement()
     await coordinator.async_config_entry_first_refresh()
     if not coordinator.data:
         raise ConfigEntryNotReady(
@@ -58,5 +59,11 @@ async def async_unload_entry(hass: HomeAssistant, entry: ZendureConfigEntry) -> 
     if unloaded:
         # Niemand regelt nu meer bij: batterij stilzetten zodat hij niet blijft
         # (ont)laden met een oud vermogen.
+        await coordinator.async_bewaar_rendement()
         await coordinator.async_stop()
     return unloaded
+
+
+async def async_remove_entry(hass: HomeAssistant, entry: ZendureConfigEntry) -> None:
+    """Batterij verwijderd: ook het bewaarde rendement opruimen."""
+    await rendement_store(hass, entry.entry_id).async_remove()

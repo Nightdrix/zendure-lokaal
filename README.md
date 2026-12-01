@@ -8,7 +8,7 @@ Gemaakt voor de **SolarFlow 3000 Mix AC+**. Omdat de lokale API (zenSDK) hetzelf
 de SolarFlow 4000 Mix, 2400 AC / AC+ / Pro, 1600 AC+ en 800 Pro / Plus.
 
 > ✅ **Getest met een echte batterij.** Zendure Lokaal draait in de praktijk op een **SolarFlow 3000 Mix AC+**, samen
-> met het Energienerds-dashboard (de planner). Daarnaast zijn er 89 automatische tests met een gesimuleerde batterij.
+> met het Energienerds-dashboard (de planner). Daarnaast zijn er 105 automatische tests met een gesimuleerde batterij.
 > De andere modellen hierboven zijn nog niet met een echte batterij getest. Heb je er een? Laat je ervaring achter via
 > [Issues](https://github.com/Nightdrix/zendure-lokaal/issues).
 
@@ -27,14 +27,16 @@ plakken: alles gaat via het gewone instelscherm van Home Assistant, met uitleg i
 - **Batterij wordt automatisch gevonden** op je netwerk. Je kunt ook zelf het IP-adres invullen, en dat wordt meteen gecontroleerd.
 - **Eén instelscherm**, met bij elke instelling uitleg en een advieswaarde. De standaardwaarden werken voor de meeste mensen meteen.
 - **Nul op de meter ingebouwd**. Er is geen losse automatisering nodig: de batterij laadt met je zonne-overschot en levert stroom als je huis verbruikt.
-- **Rustige regeling, zelf in te stellen**. Met één keuzelijst (*Regelsnelheid*) bepaal je hoe snel de batterij bijstuurt. Standaard stuurt hij in kleine stapjes bij, zodat hij niet heen en weer gaat pendelen. Wil je het precies zelf afstellen? Dat kan met schuifjes, ook op je dashboard.
+- **Rustige regeling, zelf in te stellen**. Met één keuzelijst (*Regelsnelheid*) bepaal je hoe snel de batterij bijstuurt. Standaard stuurt hij in kleine stapjes bij, zodat hij niet heen en weer gaat pendelen. Wil je het precies zelf afstellen? Dat kan met schuifjes, ook op je dashboard onder het tandwiel (⚙️).
 - **Past zich aan je meter aan**. De regeling meet zelf hoe vaak je slimme meter een nieuwe waarde geeft, en wacht daar op. Zo gaat het ook goed met een meter die maar eens per 10 seconden ververst.
-- **Je ziet of het goed gaat**. De sensor *Regelkwaliteit* laat zien of de regeling stabiel is of pendelt. Pendelt hij
+- **Je ziet of het goed gaat**. De sensor *Regelkwaliteit* laat zien of de regeling stabiel is of pendelt, en
+  *Gemiddelde afwijking* en *Grootste afwijking* laten in watt zien hoe ver je meter van nul af zit. Pendelt hij
   toch 10 minuten lang? Dan krijg je een melding onder *Reparaties* die hem met één klik rustiger zet.
 - **Werkt met de Energienerds-planner**. Eén knop koppelt de planner aan je batterij, en daarna stel je per uur in wat de batterij doet.
 - **100% lokaal**: geen Zendure-account en geen cloud, en het werkt ook als het internet even weg is.
 - **Veilig**: de batterij stopt als de slimme meter wegvalt, wordt stilgezet als Home Assistant herstart en gaat in stand-by als hij niets te doen heeft (bespaart ± 19 W).
 - **Klaar voor het Energie-dashboard**, met energietellers voor laden, ontladen, het net en de zonnepanelen.
+- **Rendement in beeld**: hoeveel procent je terugkrijgt van wat erin ging, over de laatste 7 dagen en in totaal.
 - **Updates via HACS**: je krijgt vanzelf een melding als er een nieuwe versie is.
 
 ## Gebaseerd op het werk van anderen
@@ -176,8 +178,9 @@ Met de planner van Energienerds stel je per uur in wat de batterij moet doen, bi
 4. Zet de planner op een dashboard. Dat kan op twee manieren:
    - **Als kaart op een bestaand dashboard:** ✏️ (bewerken) → **Kaart toevoegen** → zoek op **schedule** → kies
      *Zendure Schedule*. Staat hij er niet tussen? Ververs de pagina met **Ctrl+F5**.
-   - **Als compleet nieuw dashboard (planner + batterij-overzicht + grafieken):**
-     *Instellingen → Dashboards → Dashboard toevoegen → Nieuw dashboard vanaf nul*. Open het dashboard, klik op ✏️ en
+   - **Als compleet nieuw dashboard (planner + batterij-overzicht + grafieken + een tabblad ⚙️ met alle instellingen):**
+     *Instellingen → Dashboards → Dashboard toevoegen → Nieuw dashboard vanaf nul*. Kies als pictogram
+     `mdi:home-battery`, dan staat er een batterijtje in de zijbalk. Open het dashboard, klik op ✏️ en
      dan op **⋮ → Ruwe configuratie-editor**. Selecteer alles (Ctrl+A), plak de inhoud van
      [`dashboard_met_planner.yaml`](dashboard_met_planner.yaml) eroverheen en klik op **Opslaan**.
 
@@ -190,6 +193,13 @@ Met de planner van Energienerds stel je per uur in wat de batterij moet doen, bi
 > geladen. Druk eerst op **Koppel aan Energienerds-planner** (punt 3), herstart Home Assistant en ververs de pagina
 > met **Ctrl+F5**. In de Home Assistant-app op je telefoon: *Instellingen → Companion-app → Probleemoplossing →
 > Frontend-cache resetten*.
+>
+> **Gaat de schuif van de planner niet verder dan 2400 W?** Het hoogste vermogen op die schuif staat in de kaart zelf
+> (`max_power`). In [`dashboard_met_planner.yaml`](dashboard_met_planner.yaml) is dat 3000 W, het maximum van de
+> SolarFlow 3000 Mix AC+. Heb je een andere batterij, kijk dan op de apparaatpagina onder *Diagnostisch* bij
+> **Max. ontlaadvermogen apparaat**, en zet `max_power` op dat getal. Staat daar zelf 2400? Dan is je batterij op
+> 2400 W ingesteld (bijvoorbeeld in de Zendure-app). Kijk ook bij **Zendure Lokaal → Configureren →
+> Maximaal ontlaadvermogen**.
 
 <details>
 <summary>Liever handmatig koppelen? Dit vul je in bij de planner</summary>
@@ -250,8 +260,9 @@ Ga naar **Instellingen → Apparaten & diensten → Zendure Lokaal → Configure
 ### Regelsnelheid (tegen pendelen)
 
 Pendelt de batterij, dus schiet het vermogen steeds heen en weer of wisselt hij telkens tussen laden en ontladen? Pas
-dan de **Regelsnelheid** aan. Die vind je op de apparaatpagina van je batterij onder *Configuratie*
-(`select.…_regelsnelheid`). Je ziet het effect meteen; Home Assistant hoeft niet opnieuw te starten.
+dan de **Regelsnelheid** aan. Die vind je op het voorbeeld-dashboard onder het tandwiel (⚙️), en op de
+apparaatpagina van je batterij onder *Configuratie* (`select.…_regelsnelheid`). Je ziet het effect meteen; Home
+Assistant hoeft niet opnieuw te starten.
 
 | Regelsnelheid | Wanneer kiezen? |
 |---|---|
@@ -287,12 +298,23 @@ reageert de batterij veel sneller.
 
 Wil je het precies zelf instellen, zoals in Omnibattery? Dat kan op twee plekken:
 
+- **Op je dashboard (het makkelijkst):** de voorbeeld-dashboards hebben een tweede tabblad met een tandwiel (⚙️),
+  *Instellingen*. Daar staan de *Regelsnelheid*, de *Regelkwaliteit*, de *afwijking* (zie hieronder), de vijf
+  schuifjes (met het getal erbij) en grafieken. Zo zie je meteen wat een aanpassing doet. Gebruik je al een voorbeeld-dashboard van een eerdere
+  versie? Plak de nieuwe versie van [`dashboard_met_planner.yaml`](dashboard_met_planner.yaml) dan opnieuw in de
+  *Ruwe configuratie-editor*.
 - **In Home Assistant:** *Instellingen → Apparaten & diensten → Zendure Lokaal*. Klik op je batterij (bijvoorbeeld
-  *SolarFlow 3000 Mix AC+*). In het blok **Configuratie** staan de *Regelsnelheid* en de vijf schuifjes.
-- **Op je dashboard:** in de voorbeeld-dashboards staat de kaart **Regeling fijn afstellen**. Gebruik je al een
-  voorbeeld-dashboard van een eerdere versie? Plak de nieuwe versie van
-  [`dashboard_met_planner.yaml`](dashboard_met_planner.yaml) dan opnieuw in de *Ruwe configuratie-editor*. De schuifjes tonen altijd de
-waarden die nu gebruikt worden. Verschuif je er één, dan springt de Regelsnelheid vanzelf op *Aangepast*. Kies je weer
+  *SolarFlow 3000 Mix AC+*). In het blok **Configuratie** staan de *Regelsnelheid* en de vijf regelwaarden, als
+  invulvakje met het getal erin. (Bij een schuifje verbergt Home Assistant het getal als de kolom smal is, zoals op
+  een laptop. Daarom zijn het hier invulvakjes.) Home Assistant zet dat blok altijd onder *Sensoren*; dat kan een
+  integratie niet veranderen. Daarom staan de minder belangrijke sensoren onder *Diagnostisch*, zodat
+  *Configuratie* zo hoog mogelijk staat.
+
+**Een aanpassing werkt meteen.** Je hoeft niets op te slaan en Home Assistant niet te herstarten: de volgende
+bijsturing gebruikt al de nieuwe waarde. Op het dashboard laat je het schuifje los; op de apparaatpagina typ je het getal
+en druk je op **Enter** (of klik je ergens anders). Je eigen waarden blijven bewaard na een herstart.
+
+De schuifjes tonen altijd de waarden die nu gebruikt worden. Verschuif je er één, dan springt de Regelsnelheid vanzelf op *Aangepast*. Kies je weer
 *Normaal* of *Rustig*, dan krijg je de vaste waarden terug.
 
 | Schuifje | Rustig | Normaal | Snel | Wat doet het? |
@@ -309,7 +331,8 @@ waarden die nu gebruikt worden. Verschuif je er één, dan springt de Regelsnelh
   batterij* langer (bijvoorbeeld 8 s), en daarna eventueel de *Maximale stap* kleiner.
 - **Reageert hij te traag?** Zet de *Regelstap* hoger. Pendelt hij dan, ga dan weer een stapje terug.
 - **Stuurt hij steeds een klein beetje bij?** Maak de *Dode zone* groter.
-- Verander één ding tegelijk, en kijk een paar minuten naar de sensor *Regelkwaliteit* voordat je verder gaat.
+- Verander één ding tegelijk, en kijk een paar minuten naar de sensor *Regelkwaliteit* en de *Gemiddelde
+  afwijking* voordat je verder gaat.
 
 ### Regelkwaliteit: pendelt hij?
 
@@ -329,6 +352,40 @@ Klik erop en dan op **Verzenden**: de Regelsnelheid gaat dan op *Rustig*. Pendel
 een melding om te controleren of er nog een ander systeem de batterij aanstuurt. Een pulserende inductiekookplaat
 telt niet als pendelen.
 
+### Afwijking: hoe ver zit je meter van nul af?
+
+Onder *Diagnostisch* (en op het dashboard onder het tandwiel) staan twee getallen in watt, over de **laatste 5 minuten**:
+
+| Sensor | Betekenis |
+|---|---|
+| **Gemiddelde afwijking** | Hoe ver je slimme meter gemiddeld van het richtpunt af zat, afname en teruglevering bij elkaar. Hoe lager, hoe beter. |
+| **Grootste afwijking** | De grootste uitschieter. Een waterkoker die aangaat geeft altijd even een piek, tot de batterij heeft bijgestuurd. |
+
+- Alleen als de batterij echt aan het regelen is. Vraagt je huis meer dan de batterij kan leveren (of is het
+  overschot groter dan hij kan laden), dan telt dat niet mee: meer kan hij niet. Ook niet als hij stilstaat
+  (startdrempel, accu vol of leeg). Is er de laatste 5 minuten niets gemeten, dan staat er *Onbekend*.
+- Elke meterstand telt mee, ook als de regeling er nog niet op reageert omdat hij op de batterij wacht.
+- Verander je de regelsnelheid, een schuifje of de bedrijfsmodus, dan begint de meting opnieuw. Zo zie je na 5 minuten
+  precies wat de nieuwe instelling doet.
+- Wat is een goed getal? In de simulatie, met een rustig verbruik, komt de gemiddelde afwijking uit op 10 à 20 W, ook
+  met een meter die maar elke 10 seconden ververst. In een echt huis, waar steeds iets aan- en uitgaat, ligt hij hoger.
+  Vergelijk vooral je eigen getallen voor en na een aanpassing.
+
+### Rendement: hoeveel krijg je terug?
+
+Onder *Diagnostisch* (en op het dashboard bij *Energie*) staan **Rendement (7 dagen)** en **Rendement (totaal)**:
+hoeveel procent van de stroom die de batterij in ging, er ook weer uit kwam.
+
+- **Erin**: stroom van het net en van de zonnepanelen op de batterij. **Eruit**: stroom naar je huis (en naar het
+  off-grid stopcontact). De verliezen bij het laden en ontladen, en wat de batterij zelf verbruikt, gaan er dus af.
+- Wat er aan het eind nog in de accu zit, telt mee. Anders zou het rendement na een dag laden heel laag lijken. We
+  rekenen dan alsof laden en ontladen even zuinig zijn.
+- Er staat pas een getal als er minstens 1 kWh in én uit de batterij is gegaan. Tot die tijd: *Onbekend*.
+- *Totaal* telt vanaf de eerste keer dat versie 1.4.0 draaide (zie *Sinds* bij de details). Het blijft bewaard na een
+  herstart en na een update.
+- Stroom van de zonnepanelen op de batterij gaat maar één keer door de omvormer. Komt veel van je stroom daarvandaan,
+  dan is je rendement hoger dan bij alleen laden van het net.
+
 ---
 
 ## Wat zie je in Home Assistant?
@@ -337,9 +394,13 @@ Op de apparaatpagina van je batterij staan onder andere:
 
 - **Laadniveau**, **Status** (Laden / Ontladen / Wacht / Stand-by / Vol / Leeg) en **Beschikbare energie**
 - **Accuvermogen**, **Vermogen naar huis**, **Vermogen van het net**, **Zonnepanelen** (+ per ingang)
-- **Doelvermogen**: wat de regeling op dit moment wil, en **Netvermogen (P1)**: wat de regeling van je meter leest
 - **Regelkwaliteit**: stabiel of pendelt (zie [Regelkwaliteit](#regelkwaliteit-pendelt-hij))
-- **Energie geladen / ontladen / naar huis / van het net / zonnepanelen** voor het *Energie*-dashboard
+- Onder *Diagnostisch*: **Doelvermogen** (wat de regeling op dit moment wil), **Netvermogen (P1)** (wat de regeling
+  van je meter leest), **Gemiddelde afwijking** en **Grootste afwijking** (zie [Afwijking](#afwijking-hoe-ver-zit-je-meter-van-nul-af)),
+  **Rendement (7 dagen)** en **Rendement (totaal)** (zie [Rendement](#rendement-hoeveel-krijg-je-terug)),
+  **Temperatuur**, en de tellers **Energie geladen / ontladen / naar huis / van het net /
+  zonnepanelen** voor het *Energie*-dashboard. Ze werken net als de andere sensoren, ook op dashboards en in het
+  *Energie*-dashboard.
 - Per accupakket een eigen apparaat met laadniveau, temperatuur en celspanningsverschil
 
 **Energie-dashboard** (*Instellingen → Dashboards → Energie*):
@@ -351,9 +412,12 @@ Op de apparaatpagina van je batterij staan onder andere:
 Het dashboard van de schermafbeelding bovenaan kun je zelf overnemen. Je hebt er niets extra's voor nodig, alleen
 standaardkaarten:
 
-1. Ga naar **Instellingen → Dashboards → Dashboard toevoegen → Nieuw dashboard vanaf nul** en noem het *Thuisbatterij*.
+1. Ga naar **Instellingen → Dashboards → Dashboard toevoegen → Nieuw dashboard vanaf nul**. Noem het *Thuisbatterij*
+   en kies als pictogram `mdi:home-battery`.
 2. Open het nieuwe dashboard → ✏️ (bewerken) → **⋮** → **Ruwe configuratie-editor**.
 3. Plak de inhoud van [`dashboard_voorbeeld.yaml`](dashboard_voorbeeld.yaml) en klik op **Opslaan**.
+
+Het dashboard heeft twee tabbladen: de batterij, en een tandwiel (⚙️) met alle instellingen.
 
 Heet jouw batterij anders dan *SolarFlow 3000 Mix AC+*? Vervang dan in de tekst `solarflow_3000_mix_ac` door de naam
 die jij ziet (Ctrl+H = zoeken en vervangen).
@@ -374,6 +438,7 @@ De **Energienerds-planner** (stap 3) zet je er gewoon als extra kaart bij.
 | *Configuratiefout* bij het dashboard | Plak in de *Ruwe configuratie-editor* een heel dashboard ([`dashboard_met_planner.yaml`](dashboard_met_planner.yaml)), geen losse kaart. Zie stap 3. |
 | *Custom element doesn't exist: zendure-schedule* | Planner koppelen (stap 3), Home Assistant herstarten, pagina verversen met Ctrl+F5. |
 | Kaarten tonen *Entiteit niet beschikbaar* | Je batterij heet anders. Vervang in de dashboard-tekst `solarflow_3000_mix_ac` door de naam die jij ziet (Ctrl+H). |
+| Geen icoon bij Zendure Lokaal, maar een leeg plaatje | Het eigen icoon verschijnt vanaf Home Assistant 2026.3. Ververs de pagina met **Ctrl+F5**. |
 | Meer details nodig | Zendure Lokaal → ⋮ → **Diagnostische gegevens downloaden**, of zet extra logging aan (zie hieronder). |
 
 ```yaml
