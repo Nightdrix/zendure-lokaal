@@ -2,7 +2,11 @@
 
 from __future__ import annotations
 
+import itertools
 import logging
+import statistics
+from collections import deque
+from dataclasses import replace
 from datetime import datetime, timedelta
 from typing import Any
 
@@ -30,6 +34,7 @@ from .const import (
     CONF_P1_SENSOR,
     CONF_STANDBY_MINUTES,
     CONF_START_MODE,
+    CONTROL_SPEEDS,
     DEFAULT_CAPACITY,
     DEFAULT_CHARGE_MARGIN,
     DEFAULT_CHARGE_START,
@@ -61,6 +66,7 @@ from .const import (
     REFRESH_COOLDOWN_SECONDS,
     SECTION_ADVANCED,
     SPEED_CALM,
+    SPEED_CUSTOM,
     SPEED_NORMAL,
     STATUS_CALIBRATING,
     STATUS_CHARGING,
@@ -136,6 +142,10 @@ class ZendureCoordinator(DataUpdateCoordinator[ZendureData]):
         self._stopped: tuple[datetime, int] | None = None
         # Regelkwaliteit: pendelt de batterij?
         self.kwaliteit = Regelkwaliteit()
+        # Eigen regelwaarden (Regelsnelheid: Aangepast); begint als kopie van Normaal.
+        self.custom_profiel: Regelprofiel = REGELPROFIELEN[SPEED_NORMAL]
+        # Wanneer de meter de laatste keren een nieuwe waarde gaf (om zijn interval te meten).
+        self._p1_tijden: deque[datetime] = deque(maxlen=12)
         self._toestand: str = QUALITY_INACTIVE
         self._pendelt_sinds: datetime | None = None
         self._rustig_sinds: datetime | None = None
@@ -155,7 +165,23 @@ class ZendureCoordinator(DataUpdateCoordinator[ZendureData]):
 
     @property
     def profiel(self) -> Regelprofiel:
+        if self.control_speed == SPEED_CUSTOM:
+            return self.custom_profiel
         return REGELPROFIELEN.get(self.control_speed, REGELPROFIELEN[SPEED_NORMAL])
+
+    @property
+    def meter_interval(self) -> float:
+        """Hoe vaak de P1-meter een nieuwe waarde geeft (s), gemeten (mediaan)."""
+        tijden = list(self._p1_tijden)
+        if len(tijden) < 4:
+            return 1.0
+        stappen = [(b - a).total_seconds() for a, b in itertools.pairwise(tijden)]
+        return min(30.0, max(0.5, statistics.median(stappen)))
+
+    @property
+    def wachttijd(self) -> float:
+        """Na een bijsturing zo lang wachten: batterij-reactietijd + één meterinterval."""
+        return self.profiel.reactietijd + self.meter_interval
 
     def regel_instellingen(self, data: ZendureData) -> RegelInstellingen:
         s = self.settings
@@ -168,8 +194,9 @@ class ZendureCoordinator(DataUpdateCoordinator[ZendureData]):
             discharge_margin=int(s.get(CONF_DISCHARGE_MARGIN, DEFAULT_DISCHARGE_MARGIN)),
         )
 
-    def _sensor_watt(self, entity_id: str | None) -> tuple[float, datetime] | None:
-        """Lees een vermogenssensor uit in watt (+ tijdstip); None als hij niet bruikbaar is."""
+    def _sensor_watt(self, entity_id: str | None) -> tuple[float, datetime, datetime] | None:
+        """Vermogenssensor in watt, met wanneer de waarde veranderde en wanneer hij voor het laatst
+        binnenkwam. None als hij niet bruikbaar is."""
         if not entity_id:
             return None
         state = self.hass.states.get(entity_id)
@@ -185,27 +212,32 @@ class ZendureCoordinator(DataUpdateCoordinator[ZendureData]):
         unit = str(state.attributes.get("unit_of_measurement") or "W").strip()
         if unit.lower() == "kw":
             value *= 1000
-        # Veel P1-meters hebben maar eens per 10 s een nieuwe waarde, terwijl Home Assistant
-        # ze vaker uitleest: dan komt dezelfde (oude) waarde steeds opnieuw binnen. Voor het
-        # bijsturen telt daarom wanneer de waarde écht veranderde, niet wanneer hij binnenkwam.
-        return value, state.last_changed
+        return value, state.last_changed, reported
 
     def _read_p1_timed(self) -> tuple[float, datetime] | None:
-        """Netvermogen in watt (+ = afname, - = teruglevering) en wanneer het gemeten is."""
+        """Netvermogen in watt (+ = afname, - = teruglevering) en vanaf wanneer het zeker klopt.
+
+        Veel P1-meters hebben maar eens per 10 s een nieuwe waarde, terwijl Home Assistant ze
+        vaker uitleest: dan komt dezelfde (oude) waarde steeds opnieuw binnen. Wat telt is dus
+        wanneer de waarde écht veranderde. Blijft hij langer dan één meterinterval gelijk, dan
+        is hij intussen door een nieuwe meting bevestigd en klopt hij ook nu nog.
+        """
         reading = self._sensor_watt(self.settings.get(CONF_P1_SENSOR))
         if reading is None:
             return None
-        value, measured = reading
+        value, changed, reported = reading
         if export_sensor := self.settings.get(CONF_P1_EXPORT_SENSOR):
             export = self._sensor_watt(export_sensor)
             if export is None:
                 return None
             value -= abs(export[0])
             # Eén van de twee staat meestal stil op 0: de nieuwste verandering telt.
-            measured = max(measured, export[1])
+            changed = max(changed, export[1])
+            reported = min(reported, export[2])
         if self.settings.get(CONF_P1_INVERT):
             value = -value
-        return value, measured
+        bevestigd = reported - timedelta(seconds=self.meter_interval)
+        return value, max(changed, bevestigd)
 
     def read_p1(self) -> float | None:
         """Netvermogen in watt: + = afname, - = teruglevering."""
@@ -216,8 +248,11 @@ class ZendureCoordinator(DataUpdateCoordinator[ZendureData]):
         return [e for e in (self.settings.get(CONF_P1_SENSOR), self.settings.get(CONF_P1_EXPORT_SENSOR)) if e]
 
     @callback
-    def async_p1_changed(self, _event: Event[EventStateChangedData]) -> None:
+    def async_p1_changed(self, event: Event[EventStateChangedData]) -> None:
         """Nieuwe meterstand: meteen bijsturen (max. eens per paar seconden)."""
+        new_state = event.data.get("new_state")
+        if new_state is not None and (not self._p1_tijden or new_state.last_changed > self._p1_tijden[-1]):
+            self._p1_tijden.append(new_state.last_changed)
         if self.operation in (None, MODE_OFF, MODE_MANUAL):
             return
         self.hass.async_create_task(self.async_request_refresh())
@@ -337,15 +372,16 @@ class ZendureCoordinator(DataUpdateCoordinator[ZendureData]):
         """Is de P1-meting van te kort na (of vóór) onze laatste opdracht?"""
         if self._last_control_write is None:
             return False
-        if (now - self._last_control_write).total_seconds() >= P1_MAX_WAIT_SECONDS:
+        wacht = self.wachttijd
+        if (now - self._last_control_write).total_seconds() >= max(P1_MAX_WAIT_SECONDS, 2 * wacht):
             return False  # niet eeuwig wachten
-        return (measured - self._last_control_write).total_seconds() < self.profiel.wachttijd
+        return (measured - self._last_control_write).total_seconds() < wacht
 
     def _stabiel(self, measured: datetime) -> bool:
         """Is de laatste bijsturing al zo lang geleden dat de batterij zeker stabiel staat?"""
         if self._last_control_write is None:
             return True
-        return (measured - self._last_control_write).total_seconds() >= self.profiel.volle_stap_na
+        return (measured - self._last_control_write).total_seconds() >= 2 * self.wachttijd + 2
 
     def _geblokkeerde_richting(self, huidig: int, now: datetime) -> int:
         """Net gestopt? Dan mag de andere kant op nog even niet (+1 ontladen, -1 laden)."""
@@ -521,7 +557,7 @@ class ZendureCoordinator(DataUpdateCoordinator[ZendureData]):
 
     async def async_set_control_speed(self, speed: str) -> None:
         """Nieuwe regelsnelheid (vanuit het keuzemenu)."""
-        if speed not in REGELPROFIELEN:
+        if speed not in CONTROL_SPEEDS:
             speed = DEFAULT_CONTROL_SPEED
         if speed != self.control_speed:
             _LOGGER.info("Regelsnelheid: %s -> %s", self.control_speed, speed)
@@ -530,6 +566,20 @@ class ZendureCoordinator(DataUpdateCoordinator[ZendureData]):
             self._verwijder_pendel_melding()
         self.control_speed = speed
         self.async_update_listeners()
+
+    async def async_set_regelwaarde(self, veld: str, waarde: float) -> None:
+        """Eén regelwaarde aangepast (schuifje): dan wordt de regelsnelheid 'Aangepast'."""
+        self.custom_profiel = replace(self.profiel, **{veld: waarde})
+        _LOGGER.info("Regelwaarde %s = %s (regelsnelheid: aangepast)", veld, waarde)
+        if self.control_speed != SPEED_CUSTOM:
+            await self.async_set_control_speed(SPEED_CUSTOM)
+        else:
+            self.kwaliteit.reset()
+            self.async_update_listeners()
+
+    def herstel_regelwaarde(self, veld: str, waarde: float) -> None:
+        """Na een herstart: eigen regelwaarde terugzetten (zonder iets om te schakelen)."""
+        self.custom_profiel = replace(self.custom_profiel, **{veld: waarde})
 
     async def async_set_manual_power(self, value: float) -> None:
         self.manual_power = value

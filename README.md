@@ -8,7 +8,7 @@ Gemaakt voor de **SolarFlow 3000 Mix AC+**. Omdat de lokale API (zenSDK) hetzelf
 de SolarFlow 4000 Mix, 2400 AC / AC+ / Pro, 1600 AC+ en 800 Pro / Plus.
 
 > ✅ **Getest met een echte batterij.** Zendure Lokaal draait in de praktijk op een **SolarFlow 3000 Mix AC+**, samen
-> met het Energienerds-dashboard (de planner). Daarnaast zijn er 85 automatische tests met een gesimuleerde batterij.
+> met het Energienerds-dashboard (de planner). Daarnaast zijn er 89 automatische tests met een gesimuleerde batterij.
 > De andere modellen hierboven zijn nog niet met een echte batterij getest. Heb je er een? Laat je ervaring achter via
 > [Issues](https://github.com/Nightdrix/zendure-lokaal/issues).
 
@@ -27,7 +27,8 @@ plakken: alles gaat via het gewone instelscherm van Home Assistant, met uitleg i
 - **Batterij wordt automatisch gevonden** op je netwerk. Je kunt ook zelf het IP-adres invullen, en dat wordt meteen gecontroleerd.
 - **Eén instelscherm**, met bij elke instelling uitleg en een advieswaarde. De standaardwaarden werken voor de meeste mensen meteen.
 - **Nul op de meter ingebouwd**. Er is geen losse automatisering nodig: de batterij laadt met je zonne-overschot en levert stroom als je huis verbruikt.
-- **Rustige regeling, zelf in te stellen**. Met één keuzelijst (*Regelsnelheid*) bepaal je hoe snel de batterij bijstuurt. Standaard stuurt hij in kleine stapjes bij, zodat hij niet heen en weer gaat pendelen.
+- **Rustige regeling, zelf in te stellen**. Met één keuzelijst (*Regelsnelheid*) bepaal je hoe snel de batterij bijstuurt. Standaard stuurt hij in kleine stapjes bij, zodat hij niet heen en weer gaat pendelen. Wil je het precies zelf afstellen? Dat kan met schuifjes, ook op je dashboard.
+- **Past zich aan je meter aan**. De regeling meet zelf hoe vaak je slimme meter een nieuwe waarde geeft, en wacht daar op. Zo gaat het ook goed met een meter die maar eens per 10 seconden ververst.
 - **Je ziet of het goed gaat**. De sensor *Regelkwaliteit* laat zien of de regeling stabiel is of pendelt. Pendelt hij
   toch 10 minuten lang? Dan krijg je een melding onder *Reparaties* die hem met één klik rustiger zet.
 - **Werkt met de Energienerds-planner**. Eén knop koppelt de planner aan je batterij, en daarna stel je per uur in wat de batterij doet.
@@ -257,25 +258,58 @@ dan de **Regelsnelheid** aan. Die vind je op de apparaatpagina van je batterij o
 | **Rustig** | Pendelt hij bij *Normaal* nog steeds? Dan stuurt hij in nog kleinere stapjes bij en wacht hij langer op de meter. |
 | **Normaal** (aanbevolen) | Voor de meeste meters en batterijen. Reageert snel op een grote verbruiker, en stuurt daarna in rustige stapjes bij. |
 | **Snel** | Voor een snelle, strakke meter die elke seconde ververst, zoals een Shelly Pro 3EM. |
-| **Direct** | Het oude gedrag van versie 1.0: alles in één keer bijsturen. Alleen als het bij jou daarmee al goed ging. |
+| **Direct** | Alles in één keer bijsturen, zonder grens. Alleen als het bij jou daarmee al goed ging. |
+| **Aangepast** | Je eigen waarden. Dit wordt het vanzelf zodra je een van de schuifjes hieronder verschuift. |
 
 Waarom pendelt een batterij? De Zendure reageert pas na een paar seconden op een nieuwe instelling, en de P1-meter loopt
 vaak ook een paar seconden achter. Wie dan in één keer het hele verschil bijstuurt, schiet door. De volgende keer
 schiet hij de andere kant op door, en zo blijft hij heen en weer gaan. Bij *Normaal* en *Rustig* gebeurt dit niet:
 
-- per keer wordt maar een deel van het verschil bijgestuurd;
+- per keer wordt maar een deel van het verschil bijgestuurd, en nooit meer dan de *maximale stap*;
 - kleine verschillen worden genegeerd (*Normaal* 25 W, *Rustig* 40 W);
-- tussen laden en ontladen staat de batterij eerst even stil.
+- tussen laden en ontladen staat de batterij eerst even stil;
+- na elke bijsturing wacht de regeling tot de batterij de nieuwe instelling echt uitvoert, én tot de meter daarna een
+  nieuwe waarde heeft gegeven. Hoe vaak je meter ververst, meet de regeling zelf.
 
 Gaat er ineens een grote verbruiker aan, zoals een waterkoker, terwijl de batterij al even stabiel stond? Dan reageert
 hij wel meteen.
 
-**P1-meter die maar eens per 10 seconden ververst?** Oudere meters (DSMR 4) geven maar elke 10 seconden een nieuwe waarde.
-Home Assistant leest ze vaak vaker uit, en krijgt dan steeds dezelfde oude waarde opnieuw. De regeling wacht daarom tot
-de waarde echt veranderd is, en schiet niet door op een oude meterstand. De batterij reageert met zo'n meter wel trager.
+**P1-meter die maar eens per 10 seconden ververst?** Oudere meters (DSMR 4) geven maar elke 10 seconden een nieuwe waarde,
+vaak ook nog het gemiddelde over die 10 seconden. Home Assistant leest ze vaak vaker uit, en krijgt dan steeds dezelfde
+oude waarde opnieuw. De regeling ziet zelf hoe vaak je meter ververst (bij de sensor *Regelkwaliteit*, onder *Meter
+ververst elke*). Na een bijsturing wacht hij dan op een meterstand die zeker ná de reactie van de batterij is gemeten.
+De batterij reageert met zo'n meter wel trager, maar blijft rustig.
 💡 Heb je ook een **Shelly (Pro) 3EM** die je hele aansluiting meet (alle fases, op de hoofdkabel)? Kies dan die als
 slimme meter bij *Configureren*. Gebruik de sensor met het totale vermogen. Die ververst elke seconde, en dan
 reageert de batterij veel sneller.
+
+### Zelf afstellen met schuifjes
+
+Wil je het precies zelf instellen, zoals in Omnibattery? Dat kan op twee plekken:
+
+- **In Home Assistant:** *Instellingen → Apparaten & diensten → Zendure Lokaal*. Klik op je batterij (bijvoorbeeld
+  *SolarFlow 3000 Mix AC+*). In het blok **Configuratie** staan de *Regelsnelheid* en de vijf schuifjes.
+- **Op je dashboard:** in de voorbeeld-dashboards staat de kaart **Regeling fijn afstellen**. Gebruik je al een
+  voorbeeld-dashboard van een eerdere versie? Plak de nieuwe versie van
+  [`dashboard_met_planner.yaml`](dashboard_met_planner.yaml) dan opnieuw in de *Ruwe configuratie-editor*. De schuifjes tonen altijd de
+waarden die nu gebruikt worden. Verschuif je er één, dan springt de Regelsnelheid vanzelf op *Aangepast*. Kies je weer
+*Normaal* of *Rustig*, dan krijg je de vaste waarden terug.
+
+| Schuifje | Rustig | Normaal | Snel | Wat doet het? |
+|---|---|---|---|---|
+| **Regelstap** | 30 % | 50 % | 60 % | Hoeveel van het verschil per keer wordt bijgestuurd. Lager = rustiger, maar trager. (Dit is wat Omnibattery *Kp* noemt.) |
+| **Maximale stap** | 400 W | 800 W | 1500 W | Nooit meer dan zoveel watt per bijsturing. Voorkomt grote sprongen. 0 = geen grens. |
+| **Dode zone** | 40 W | 25 W | 15 W | Kleinere verschillen worden genegeerd. Hoger = minder vaak bijsturen. |
+| **Reactietijd batterij** | 6 s | 5 s | 3 s | Zo lang heeft de batterij nodig om een nieuwe instelling uit te voeren. Daarna wacht de regeling nog tot de meter opnieuw ververst. |
+| **Pauze bij wisselen laden/ontladen** | 10 s | 6 s | 4 s | Zo lang staat de batterij stil voordat hij van laden naar ontladen gaat (of andersom). |
+
+**Zo stel je het af:**
+
+- **Pendelt hij?** Zet eerst de *Regelstap* lager (bijvoorbeeld 30 %). Helpt dat niet genoeg, maak dan de *Reactietijd
+  batterij* langer (bijvoorbeeld 8 s), en daarna eventueel de *Maximale stap* kleiner.
+- **Reageert hij te traag?** Zet de *Regelstap* hoger. Pendelt hij dan, ga dan weer een stapje terug.
+- **Stuurt hij steeds een klein beetje bij?** Maak de *Dode zone* groter.
+- Verander één ding tegelijk, en kijk een paar minuten naar de sensor *Regelkwaliteit* voordat je verder gaat.
 
 ### Regelkwaliteit: pendelt hij?
 
@@ -357,14 +391,20 @@ logger:
 - Praat via HTTP met de batterij: `GET /properties/report` en `POST /properties/write` (zenSDK).
 - Bedrijfsmodi en entiteiten zijn bewust gelijk aan de officiële [Zendure-HA](https://github.com/Zendure/Zendure-HA)-integratie (`off`, `smart`, `smart_discharging`, `smart_charging`, `acMode`, `inputLimit`, `outputLimit`, `socSet`, `minSoc`), zodat de [Energienerds-planner](https://github.com/Mediacj/zendure-schedule) er zonder aanpassing mee werkt.
 - De regeling: `vraag = P1 + (vermogen naar huis − vermogen van net)`, met startdrempels en marges. Daarna wordt afgevlakt
-  (`regelaar.afvlakken`): per keer gaat een deel van het verschil naar de batterij (*Normaal* 40 %, *Rustig* 25 %, *Snel* 60 %).
-  Er is een dode zone, en bij een richtingwissel staat de batterij eerst even stil. Is de laatste bijsturing lang genoeg
-  geleden (*Normaal* 8 s), dan staat de batterij stabiel en gaat het hele verschil in één keer.
-- Na een bijsturing wordt gewacht op een P1-waarde die minstens 2 tot 4 s ná die bijsturing is veranderd
-  (`last_changed`, afhankelijk van de regelsnelheid). Zo reageert de regeling niet op een verouderde meterstand.
-  Dat geldt ook als Home Assistant een oude waarde opnieuw meldt, zoals bij een meter die maar eens per 10 s ververst.
+  (`regelaar.afvlakken`): per keer gaat een deel van het verschil naar de batterij (*Normaal* 50 %, *Rustig* 30 %, *Snel*
+  60 %), begrensd op de maximale stap (*Normaal* 800 W). Er is een dode zone, en bij een richtingwissel staat de batterij
+  eerst even stil. Is de laatste bijsturing lang genoeg geleden (2 × wachttijd + 2 s), dan staat de batterij stabiel en
+  gaat het hele verschil in één keer, wel binnen de maximale stap.
+- Wachttijd = reactietijd van de batterij + het gemeten meterinterval: de mediaan van de tijd tussen de laatste twaalf
+  echte waardeveranderingen van de P1-sensor. Een meterstand telt pas als hij minstens zo lang ná de laatste bijsturing
+  veranderd is (`last_changed`). Een waarde die langer dan één meterinterval gelijk blijft, geldt als bevestigd.
+  Zo reageert de regeling niet op een verouderde of opnieuw gemelde meterstand.
+- Afgestemd met simulaties (`regelaar.REGELPROFIELEN`): een meter die elke 1, 5 en 10 s ververst (momentopname of
+  gemiddelde), en een batterij die na 3 tot 8 s reageert. Bij een meter van 10 s en een trage batterij daalt de onrust
+  daarmee van 220 naar 59 (gemiddelde verandering van het accuvermogen per 5 s, in W). Het aantal richtingwisselingen
+  gaat van 13 terug naar de natuurlijke 6 per 25 minuten.
 - `tests/test_integratie.py::test_trage_batterij_en_meter_pendelen` laat het verschil zien. De batterij reageert daarin pas
-  na 3 s, de P1-meter loopt 2 s achter en het verbruik schommelt ±20 W. De oude regeling (*Direct*) wisselt dan in 150 s
+  na 3 s, de P1-meter loopt 2 s achter en het verbruik schommelt ±20 W. De oude regeling (versie 1.0) wisselt dan in 150 s
   70 keer van richting, met uitschieters van −900 tot +3900 W. *Normaal* komt met 8 bijsturingen tot rust tussen −8 en
   +31 W.
 - Regelkwaliteit (`regelaar.Regelkwaliteit`) telt hoe vaak per minuut de opdracht aan de batterij met een slag van minstens

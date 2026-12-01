@@ -144,7 +144,8 @@
           "calm": "Rustig",
           "normal": "Normaal (aanbevolen)",
           "fast": "Snel",
-          "direct": "Direct (oude regeling)"
+          "direct": "Direct (oude regeling)",
+          "custom": "Aangepast (schuifjes)"
         }
       },
       "ac_mode": {
@@ -170,6 +171,21 @@
       },
       "manual_power": {
         "name": "Vast vermogen (+ ontladen / − laden)"
+      },
+      "control_step": {
+        "name": "Regelstap"
+      },
+      "control_max_step": {
+        "name": "Maximale stap"
+      },
+      "control_deadband": {
+        "name": "Dode zone"
+      },
+      "control_reaction_time": {
+        "name": "Reactietijd batterij"
+      },
+      "control_direction_pause": {
+        "name": "Pauze bij wisselen laden/ontladen"
       }
     },
     "sensor": {
@@ -208,6 +224,9 @@
           },
           "control_speed": {
             "name": "Regelsnelheid"
+          },
+          "meter_interval": {
+            "name": "Meter ververst elke (s)"
           }
         }
       },

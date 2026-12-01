@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import itertools
 import random
 from datetime import timedelta
 
@@ -13,7 +14,11 @@ from homeassistant.core import HomeAssistant, State
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers import issue_registry as ir
 from homeassistant.setup import async_setup_component
-from pytest_homeassistant_custom_component.common import MockConfigEntry, mock_restore_cache
+from pytest_homeassistant_custom_component.common import (
+    MockConfigEntry,
+    mock_restore_cache,
+    mock_restore_cache_with_extra_data,
+)
 
 from custom_components.zendure_lokaal.const import (
     CONF_HOST,
@@ -25,6 +30,7 @@ from custom_components.zendure_lokaal.const import (
     SECTION_ADVANCED,
 )
 from custom_components.zendure_lokaal.coordinator import ZendureCoordinator
+from custom_components.zendure_lokaal.regelaar import Regelprofiel
 
 from .fake_zendure import FakeZendure
 
@@ -40,8 +46,13 @@ ADVANCED = {
 }
 
 
+# Een echte meter schommelt altijd een paar watt; zo ziet de regeling ook hoe vaak hij ververst.
+_TRILLING = itertools.cycle([0, 2, -1, 1, -2])
+
+
 def zet_p1(hass: HomeAssistant, fake: FakeZendure) -> None:
-    hass.states.async_set(P1, str(round(fake.p1)), {"unit_of_measurement": "W", "device_class": "power"})
+    waarde = round(fake.p1) + next(_TRILLING)
+    hass.states.async_set(P1, str(waarde), {"unit_of_measurement": "W", "device_class": "power"})
 
 
 async def koppel(hass: HomeAssistant, host: str, fake: FakeZendure, start_mode: str = "smart") -> MockConfigEntry:
@@ -132,7 +143,7 @@ async def test_nul_op_de_meter_laden(
     fake.house_load = 400
     fake.house_solar = 2000  # 1600 W teruglevering
     entry = await koppel(hass, fake_server, fake)
-    meter = await draai(hass, fake, entry.runtime_data, 6, freezer)
+    meter = await draai(hass, fake, entry.runtime_data, 16, freezer)
 
     assert fake.ac_mode == 1
     assert 1500 <= fake.input_limit <= 1600
@@ -148,12 +159,13 @@ async def test_volgt_wisselend_verbruik_zonder_te_pendelen(
     await draai(hass, fake, entry.runtime_data, 4, freezer)
 
     fake.house_load = 1800  # waterkoker aan
-    meter = await draai(hass, fake, entry.runtime_data, 4, freezer)
-    assert 0 <= meter[-1] <= 25, meter
+    meter = await draai(hass, fake, entry.runtime_data, 12, freezer)
+    assert 0 <= meter[-1] <= 40, meter
+    assert min(meter) >= -5, meter  # rustig erheen: niet doorschieten
 
     fake.house_load = 300  # waterkoker uit
-    meter = await draai(hass, fake, entry.runtime_data, 4, freezer)
-    assert 0 <= meter[-1] <= 25, meter
+    meter = await draai(hass, fake, entry.runtime_data, 12, freezer)
+    assert -40 <= meter[-1] <= 40, meter
 
     # Stabiel verbruik: daarna geen onnodige schrijfacties meer
     fake.writes.clear()
@@ -375,7 +387,7 @@ async def test_trage_p1_meter_schiet_niet_door(
 
     fake.house_load = 1500  # grote verbruiker aan
     meter: list[float] = []
-    for stap in range(16):
+    for stap in range(32):
         freezer.tick(timedelta(seconds=2.5))
         fake.step(2.5)
         if stap % 2 == 0:  # meter ververst maar om de 5 seconden
@@ -386,8 +398,8 @@ async def test_trage_p1_meter_schiet_niet_door(
 
     # Nooit teruglevering door doorschieten, en netjes rond nul uitgekomen
     assert min(meter) >= -5, meter
-    assert 0 <= meter[-1] <= 25, meter
-    assert 1450 <= fake.output_limit <= 1500
+    assert 0 <= meter[-1] <= 40, meter
+    assert 1440 <= fake.output_limit <= 1500
 
 
 async def test_regelsnelheid_kiezen(hass: HomeAssistant, fake: FakeZendure, fake_server: str) -> None:
@@ -395,7 +407,7 @@ async def test_regelsnelheid_kiezen(hass: HomeAssistant, fake: FakeZendure, fake
     speed = eid(hass, "select", "control_speed")
     state = hass.states.get(speed)
     assert state.state == "normal"  # standaard: Normaal
-    assert state.attributes["options"] == ["calm", "normal", "fast", "direct"]
+    assert state.attributes["options"] == ["calm", "normal", "fast", "direct", "custom"]
 
     await hass.services.async_call("select", "select_option", {"entity_id": speed, "option": "calm"}, blocking=True)
     assert entry.runtime_data.control_speed == "calm"
@@ -408,6 +420,14 @@ async def test_regelsnelheid_blijft_bewaard_na_herstart(
     mock_restore_cache(hass, [State("select.solarflow_3000_mix_ac_control_speed", "fast")])
     entry = await koppel(hass, fake_server, fake)
     assert entry.runtime_data.control_speed == "fast"
+
+
+async def zet_snelheid(coordinator: ZendureCoordinator, snelheid: str) -> None:
+    """'oud' = de regeling van versie 1.0 nagebootst via Aangepast: alles ineens, 2 s wachten."""
+    if snelheid == "oud":
+        coordinator.custom_profiel = Regelprofiel(stap=1.0, max_stap=0, dode_zone=0, richting_pauze=0, reactietijd=1)
+        snelheid = "custom"
+    await coordinator.async_set_control_speed(snelheid)
 
 
 def richtingwissels(writes: list[dict]) -> int:
@@ -436,6 +456,7 @@ async def per_seconde(
     p1_achter: int = 2,
     telegram: int = 1,
     ruis: float = 20,
+    gemiddeld: bool = False,
 ) -> list[float]:
     """Wereld per seconde, elke 2 s bijsturen.
 
@@ -451,7 +472,12 @@ async def per_seconde(
         freezer.tick(timedelta(seconds=1))
         geschiedenis.append(fake.p1)
         if len(geschiedenis) % telegram == 0:
-            waarde = str(round(geschiedenis[max(0, len(geschiedenis) - 1 - p1_achter)]))
+            eind = len(geschiedenis) - p1_achter
+            if gemiddeld:  # meter geeft het gemiddelde over het afgelopen interval
+                stuk = geschiedenis[max(0, eind - telegram) : max(1, eind)]
+                waarde = str(round(sum(stuk) / len(stuk)))
+            else:
+                waarde = str(round(geschiedenis[max(0, eind - 1)]))
         else:
             waarde = hass.states.get(P1).state  # dezelfde oude waarde, opnieuw gemeld
         hass.states.async_set(P1, waarde, {"unit_of_measurement": "W", "device_class": "power"})
@@ -463,7 +489,7 @@ async def per_seconde(
     return meter
 
 
-@pytest.mark.parametrize(("snelheid", "pendelt"), [("direct", True), ("normal", False), ("calm", False)])
+@pytest.mark.parametrize(("snelheid", "pendelt"), [("oud", True), ("normal", False), ("calm", False)])
 async def test_trage_batterij_en_meter_pendelen(
     hass: HomeAssistant,
     fake: FakeZendure,
@@ -474,14 +500,14 @@ async def test_trage_batterij_en_meter_pendelen(
 ) -> None:
     """Praktijk: batterij reageert pas na 3 s en de P1-meter loopt 2 s achter.
 
-    Met de oude regeling ('direct') gaat dat eindeloos heen en weer; met de
+    Met de oude regeling (versie 1.0) gaat dat eindeloos heen en weer; met de
     regelsnelheid Normaal of Rustig komt hij netjes tot rust.
     """
     fake.vertraging = 3
     fake.house_load = 300
     entry = await koppel(hass, fake_server, fake)
     coordinator = entry.runtime_data
-    await coordinator.async_set_control_speed(snelheid)
+    await zet_snelheid(coordinator, snelheid)
     geschiedenis: list[float] = []
     await per_seconde(hass, fake, coordinator, 30, freezer, geschiedenis)
 
@@ -522,6 +548,7 @@ async def test_p1_meter_met_maar_eens_per_10_seconden_een_nieuwe_waarde(
     fake.house_load = 1500  # grote verbruiker aan
     fake.writes.clear()
     meter = await per_seconde(hass, fake, coordinator, 180, freezer, geschiedenis, p1_achter=0, telegram=10)
+    assert 9 <= coordinator.meter_interval <= 11  # de regeling ziet zelf dat de meter traag is
     assert richtingwissels(fake.writes) == 0, (fake.writes, meter[-40:])
     assert all(-40 <= p <= 80 for p in meter[-40:]), meter[-40:]
 
@@ -544,7 +571,7 @@ async def test_pendelen_geeft_melding_en_een_klik_zet_hem_op_rustig(
     fake.house_load = 1500
     entry = await koppel(hass, fake_server, fake)
     coordinator = entry.runtime_data
-    await coordinator.async_set_control_speed("direct")  # de oude regeling: die pendelt hier
+    await zet_snelheid(coordinator, "oud")  # de oude regeling: die pendelt hier
     issue_id = f"control_oscillating_{entry.entry_id}"
     geschiedenis: list[float] = []
 
@@ -575,3 +602,100 @@ async def test_pendelen_geeft_melding_en_een_klik_zet_hem_op_rustig(
     meter = await per_seconde(hass, fake, coordinator, 150, freezer, geschiedenis)
     assert all(-60 <= p <= 100 for p in meter[-40:]), meter[-40:]
     assert hass.states.get(eid(hass, "sensor", "control_quality")).state == "stable"
+
+
+REGELWAARDEN_NL = {
+    "control_step": ("number.solarflow_3000_mix_ac_regelstap", 50),
+    "control_max_step": ("number.solarflow_3000_mix_ac_maximale_stap", 800),
+    "control_deadband": ("number.solarflow_3000_mix_ac_dode_zone", 25),
+    "control_reaction_time": ("number.solarflow_3000_mix_ac_reactietijd_batterij", 5),
+    "control_direction_pause": ("number.solarflow_3000_mix_ac_pauze_bij_wisselen_laden_ontladen", 6),
+}
+
+
+async def test_schuifjes_voor_de_regeling(hass: HomeAssistant, fake: FakeZendure, fake_server: str) -> None:
+    """Zelf instellen zoals in Omnibattery: schuifjes tonen de huidige waarden; aanpassen = Aangepast."""
+    hass.config.language = "nl"
+    entry = await koppel(hass, fake_server, fake)
+    coordinator = entry.runtime_data
+    for key, (entity_id, verwacht) in REGELWAARDEN_NL.items():
+        assert eid(hass, "number", key) == entity_id
+        assert float(hass.states.get(entity_id).state) == verwacht, entity_id
+
+    # Regelstap naar 30 %: de regelsnelheid wordt "Aangepast", de rest blijft gelijk.
+    await hass.services.async_call(
+        "number", "set_value", {"entity_id": "number.solarflow_3000_mix_ac_regelstap", "value": 30}, blocking=True
+    )
+    assert coordinator.control_speed == "custom"
+    assert hass.states.get("select.solarflow_3000_mix_ac_regelsnelheid").state == "custom"
+    assert coordinator.profiel.stap == pytest.approx(0.3)
+    assert coordinator.profiel.max_stap == 800
+    await hass.services.async_call(
+        "number", "set_value", {"entity_id": "number.solarflow_3000_mix_ac_maximale_stap", "value": 300}, blocking=True
+    )
+    assert coordinator.profiel.stap == pytest.approx(0.3)  # eerdere aanpassing blijft staan
+    assert coordinator.profiel.max_stap == 300
+
+    # Terug naar een vaste stand: de schuifjes laten die waarden zien.
+    await hass.services.async_call(
+        "select",
+        "select_option",
+        {"entity_id": "select.solarflow_3000_mix_ac_regelsnelheid", "option": "calm"},
+        blocking=True,
+    )
+    assert float(hass.states.get("number.solarflow_3000_mix_ac_regelstap").state) == 30  # Rustig: 30 %
+    assert float(hass.states.get("number.solarflow_3000_mix_ac_maximale_stap").state) == 400
+
+
+async def test_eigen_regelwaarden_blijven_bewaard(hass: HomeAssistant, fake: FakeZendure, fake_server: str) -> None:
+    def getal(entity_id: str, waarde: float, eenheid: str, laag: float, hoog: float, stap: float) -> tuple:
+        extra = {
+            "native_value": waarde,
+            "native_unit_of_measurement": eenheid,
+            "native_min_value": laag,
+            "native_max_value": hoog,
+            "native_step": stap,
+        }
+        return State(entity_id, str(waarde)), extra
+
+    mock_restore_cache_with_extra_data(
+        hass,
+        [
+            (State("select.solarflow_3000_mix_ac_control_speed", "custom"), {}),
+            getal("number.solarflow_3000_mix_ac_control_step", 20, "%", 5, 100, 5),
+            getal("number.solarflow_3000_mix_ac_battery_reaction_time", 9, "s", 1, 30, 1),
+        ],
+    )
+    entry = await koppel(hass, fake_server, fake)
+    coordinator = entry.runtime_data
+    assert coordinator.control_speed == "custom"
+    assert coordinator.profiel.stap == pytest.approx(0.2)
+    assert coordinator.profiel.reactietijd == 9
+
+
+async def test_situatie_schoonvader_meter_elke_10_seconden(
+    hass: HomeAssistant, fake: FakeZendure, fake_server: str, freezer: FrozenDateTimeFactory
+) -> None:
+    """Zoals gemeld: P1 elke 10 s (gemiddelde), batterij reageert pas na 6 s, kleine verstoring.
+
+    Met 1.2 ging dat flipperen tussen -1 en +1,5 kW. Nu moet hij rustig blijven, ook na een
+    korte verstoring.
+    """
+    fake.vertraging = 6
+    fake.house_load = 900
+    entry = await koppel(hass, fake_server, fake)
+    coordinator = entry.runtime_data
+    geschiedenis: list[float] = []
+    instelling = {"p1_achter": 1, "telegram": 10, "gemiddeld": True}
+    await per_seconde(hass, fake, coordinator, 120, freezer, geschiedenis, **instelling)
+
+    fake.writes.clear()
+    fake.house_load = 1150  # korte verstoring (stofzuiger)
+    await per_seconde(hass, fake, coordinator, 4, freezer, geschiedenis, **instelling)
+    fake.house_load = 900
+    meter = await per_seconde(hass, fake, coordinator, 240, freezer, geschiedenis, **instelling)
+
+    assert richtingwissels(fake.writes) == 0, fake.writes
+    assert len(fake.writes) <= 12, fake.writes
+    assert all(-60 <= p <= 80 for p in meter[-60:]), meter[-60:]
+    assert hass.states.get(eid(hass, "sensor", "control_quality")).state != "oscillating"

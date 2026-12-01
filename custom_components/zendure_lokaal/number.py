@@ -1,4 +1,4 @@
-"""Schuifjes: laad-/ontlaadvermogen, min/max laadniveau en handmatig vermogen."""
+"""Schuifjes: laad-/ontlaadvermogen, min/max laadniveau, handmatig vermogen en de regeling."""
 
 from __future__ import annotations
 
@@ -13,7 +13,7 @@ from homeassistant.components.number import (
     NumberMode,
     RestoreNumber,
 )
-from homeassistant.const import PERCENTAGE, EntityCategory, UnitOfPower
+from homeassistant.const import PERCENTAGE, EntityCategory, UnitOfPower, UnitOfTime
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
@@ -107,6 +107,7 @@ async def async_setup_entry(
     coordinator = entry.runtime_data
     entities: list[NumberEntity] = [ZendureNumber(coordinator, d) for d in NUMBERS]
     entities.append(ManualPowerNumber(coordinator))
+    entities.extend(RegelwaardeNumber(coordinator, d) for d in REGELWAARDEN)
     async_add_entities(entities)
 
 
@@ -131,6 +132,102 @@ class ZendureNumber(ZendureEntity, NumberEntity):
 
     async def async_set_native_value(self, value: float) -> None:
         await self.coordinator.async_write_setting(self.entity_description.write_fn(value))
+
+
+@dataclass(frozen=True, kw_only=True)
+class RegelwaardeDescription(NumberEntityDescription):
+    veld: str  # naam in Regelprofiel
+    schaal: float = 1.0  # getoonde waarde = veld x schaal (stap 0.5 -> 50 %)
+
+
+REGELWAARDEN: tuple[RegelwaardeDescription, ...] = (
+    RegelwaardeDescription(
+        key="control_step",
+        translation_key="control_step",
+        veld="stap",
+        schaal=100,
+        icon="mdi:stairs-up",
+        native_unit_of_measurement=PERCENTAGE,
+        native_min_value=5,
+        native_max_value=100,
+        native_step=5,
+    ),
+    RegelwaardeDescription(
+        key="control_max_step",
+        translation_key="control_max_step",
+        veld="max_stap",
+        icon="mdi:arrow-expand-vertical",
+        device_class=NumberDeviceClass.POWER,
+        native_unit_of_measurement=UnitOfPower.WATT,
+        native_min_value=0,
+        native_max_value=2400,
+        native_step=50,
+    ),
+    RegelwaardeDescription(
+        key="control_deadband",
+        translation_key="control_deadband",
+        veld="dode_zone",
+        icon="mdi:arrow-collapse-horizontal",
+        device_class=NumberDeviceClass.POWER,
+        native_unit_of_measurement=UnitOfPower.WATT,
+        native_min_value=0,
+        native_max_value=200,
+        native_step=5,
+    ),
+    RegelwaardeDescription(
+        key="control_reaction_time",
+        translation_key="control_reaction_time",
+        veld="reactietijd",
+        icon="mdi:timer-sand",
+        device_class=NumberDeviceClass.DURATION,
+        native_unit_of_measurement=UnitOfTime.SECONDS,
+        native_min_value=1,
+        native_max_value=30,
+        native_step=1,
+    ),
+    RegelwaardeDescription(
+        key="control_direction_pause",
+        translation_key="control_direction_pause",
+        veld="richting_pauze",
+        icon="mdi:swap-horizontal",
+        device_class=NumberDeviceClass.DURATION,
+        native_unit_of_measurement=UnitOfTime.SECONDS,
+        native_min_value=0,
+        native_max_value=60,
+        native_step=1,
+    ),
+)
+
+
+class RegelwaardeNumber(ZendureEntity, RestoreNumber):
+    """Eén regelwaarde. Toont de waarde die nu gebruikt wordt; aanpassen = 'Aangepast'."""
+
+    entity_description: RegelwaardeDescription
+    _attr_entity_category = EntityCategory.CONFIG
+    _attr_mode = NumberMode.SLIDER
+
+    def __init__(self, coordinator: ZendureCoordinator, description: RegelwaardeDescription) -> None:
+        super().__init__(coordinator, description.key)
+        self.entity_description = description
+
+    async def async_added_to_hass(self) -> None:
+        await super().async_added_to_hass()
+        if (last := await self.async_get_last_number_data()) is not None and last.native_value is not None:
+            self.coordinator.herstel_regelwaarde(self._veld, self._naar_veld(last.native_value))
+
+    @property
+    def _veld(self) -> str:
+        return self.entity_description.veld
+
+    def _naar_veld(self, waarde: float) -> float:
+        return waarde / self.entity_description.schaal
+
+    @property
+    def native_value(self) -> float:
+        return round(getattr(self.coordinator.profiel, self._veld) * self.entity_description.schaal, 2)
+
+    async def async_set_native_value(self, value: float) -> None:
+        await self.coordinator.async_set_regelwaarde(self._veld, self._naar_veld(value))
 
 
 class ManualPowerNumber(ZendureEntity, RestoreNumber):

@@ -76,7 +76,8 @@ SPEED_CALM: Final = "calm"
 SPEED_NORMAL: Final = "normal"
 SPEED_FAST: Final = "fast"
 SPEED_DIRECT: Final = "direct"
-CONTROL_SPEEDS: Final = [SPEED_CALM, SPEED_NORMAL, SPEED_FAST, SPEED_DIRECT]
+SPEED_CUSTOM: Final = "custom"  # eigen waarden via de schuifjes
+CONTROL_SPEEDS: Final = [SPEED_CALM, SPEED_NORMAL, SPEED_FAST, SPEED_DIRECT, SPEED_CUSTOM]
 DEFAULT_CONTROL_SPEED: Final = SPEED_NORMAL
 
 # Regelkwaliteit (sensor): hoe gaat het regelen op dit moment?

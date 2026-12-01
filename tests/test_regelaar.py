@@ -21,6 +21,7 @@ from custom_components.zendure_lokaal.regelaar import (
     Meting,
     RegelInstellingen,
     Regelkwaliteit,
+    Regelprofiel,
     afvlakken,
     bereken_doel,
     grenzen,
@@ -155,12 +156,20 @@ VRIJ = {"laag": -2400, "hoog": 2400}
 
 class TestAfvlakken:
     def test_stuurt_een_deel_bij(self) -> None:
-        assert afvlakken(1000, 0, NORMAAL, **VRIJ) == 400
-        assert afvlakken(200, 1000, NORMAAL, **VRIJ) == 680
+        assert afvlakken(1000, 0, NORMAAL, **VRIJ) == 500
+        assert afvlakken(200, 1000, NORMAAL, **VRIJ) == 600
 
     def test_stabiel_dan_alles_ineens(self) -> None:
-        # Lang niets veranderd (bv. waterkoker gaat aan): meteen het hele verschil.
-        assert afvlakken(1000, 0, NORMAAL, stabiel=True, **VRIJ) == 1000
+        # Lang niets veranderd (bv. waterkoker gaat aan): meteen het hele verschil...
+        assert afvlakken(600, 0, NORMAAL, stabiel=True, **VRIJ) == 600
+        # ...maar nooit meer dan de maximale stap (Normaal: 800 W).
+        assert afvlakken(1000, 0, NORMAAL, stabiel=True, **VRIJ) == 800
+
+    def test_maximale_stap(self) -> None:
+        profiel = Regelprofiel(stap=1.0, max_stap=300, dode_zone=0, richting_pauze=0, reactietijd=2)
+        assert afvlakken(2000, 0, profiel, **VRIJ) == 300
+        assert afvlakken(-2000, -500, profiel, **VRIJ) == -800
+        assert afvlakken(2000, 0, DIRECT, **VRIJ) == 2000  # Direct: geen grens
 
     def test_kleine_verschillen_laten_liggen(self) -> None:
         assert afvlakken(510, 490, NORMAAL, **VRIJ) == 490
@@ -174,12 +183,12 @@ class TestAfvlakken:
         # net gestopt met ontladen (+1): laden (-1) mag nog even niet
         assert afvlakken(-800, 0, NORMAAL, geblokkeerd=-1, **VRIJ) == 0
         # dezelfde kant op mag wel meteen weer
-        assert afvlakken(800, 0, NORMAAL, geblokkeerd=-1, **VRIJ) == 320
+        assert afvlakken(800, 0, NORMAAL, geblokkeerd=-1, **VRIJ) == 400
 
     def test_stoppen_als_hij_bijna_stil_staat(self) -> None:
         assert afvlakken(0, 40, NORMAAL, **VRIJ) == 0
-        assert afvlakken(0, 80, NORMAAL, **VRIJ) == 0  # 80 -> 48: dan meteen 0
-        assert afvlakken(0, 1000, NORMAAL, **VRIJ) == 600
+        assert afvlakken(0, 80, NORMAAL, **VRIJ) == 0  # 80 -> 40: dan meteen 0
+        assert afvlakken(0, 1000, NORMAAL, **VRIJ) == 500
 
     def test_buiten_de_grenzen_van_de_modus_meteen(self) -> None:
         # Slim ontladen gekozen terwijl hij nog laadt: laden direct stoppen.

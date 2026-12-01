@@ -45,24 +45,26 @@ STOP_GRENS = 50
 
 @dataclass(frozen=True)
 class Regelprofiel:
-    """Hoe snel de regelaar bijstuurt."""
+    """Hoe de regelaar bijstuurt. Alles is ook zelf in te stellen (Regelsnelheid: Aangepast)."""
 
     stap: float  # deel van het verschil dat per keer wordt bijgestuurd (1 = alles ineens)
+    max_stap: int  # W: hooguit zoveel per bijsturing (0 = geen grens)
     dode_zone: int  # W: kleinere verschillen laten we liggen
     richting_pauze: float  # s: eerst stilstaan voordat laden <-> ontladen wisselt
-    wachttijd: float  # s: na bijsturen minstens zo lang wachten op een verse meterstand
-    # s: is de laatste bijsturing zo lang geleden, dan staat de batterij stabiel en
-    # mag het hele verschil in één keer (snel reageren op bv. een waterkoker).
-    volle_stap_na: float
+    # s: zo lang heeft de batterij nodig om een nieuwe instelling echt uit te voeren.
+    # Na een bijsturing wacht de regeling minstens zo lang, plus de tijd tussen twee
+    # meterstanden, voordat hij een meterstand gelooft.
+    reactietijd: float
 
 
+# Afgestemd met simulaties (meter elke 1, 5 en 10 s; batterij die na 3 tot 8 s reageert).
 REGELPROFIELEN: dict[str, Regelprofiel] = {
-    SPEED_CALM: Regelprofiel(stap=0.25, dode_zone=40, richting_pauze=10, wachttijd=4, volle_stap_na=15),
-    SPEED_NORMAL: Regelprofiel(stap=0.4, dode_zone=25, richting_pauze=6, wachttijd=3, volle_stap_na=8),
-    SPEED_FAST: Regelprofiel(stap=0.6, dode_zone=15, richting_pauze=4, wachttijd=2, volle_stap_na=5),
-    # Het oude gedrag (t/m versie 1.0): alles in één keer. Alleen voor een snelle,
+    SPEED_CALM: Regelprofiel(stap=0.3, max_stap=400, dode_zone=40, richting_pauze=10, reactietijd=6),
+    SPEED_NORMAL: Regelprofiel(stap=0.5, max_stap=800, dode_zone=25, richting_pauze=6, reactietijd=5),
+    SPEED_FAST: Regelprofiel(stap=0.6, max_stap=1500, dode_zone=15, richting_pauze=4, reactietijd=3),
+    # Alles in één keer, zonder grens (zoals versie 1.0). Alleen voor een snelle,
     # strakke meter én een batterij die vlot reageert.
-    SPEED_DIRECT: Regelprofiel(stap=1.0, dode_zone=0, richting_pauze=0, wachttijd=2, volle_stap_na=0),
+    SPEED_DIRECT: Regelprofiel(stap=1.0, max_stap=0, dode_zone=0, richting_pauze=0, reactietijd=2),
 }
 
 
@@ -306,8 +308,8 @@ def afvlakken(
     laag, hoog:  grenzen van de modus (zie `grenzen`)
     geblokkeerd: richting die nog even niet mag, omdat de batterij net de andere
                  kant op ging (+1 = ontladen, -1 = laden, 0 = alles mag)
-    stabiel:     de laatste bijsturing is lang geleden (zie `volle_stap_na`), dus de
-                 meting klopt zeker: dan het hele verschil in één keer
+    stabiel:     de laatste bijsturing is lang geleden, dus de meting klopt zeker:
+                 dan het hele verschil in één keer (wel binnen `max_stap`)
     """
     huidig = min(max(huidig, laag), hoog)
     if gewenst * geblokkeerd > 0:
@@ -321,6 +323,9 @@ def afvlakken(
     if abs(verschil) <= profiel.dode_zone:
         return huidig
     nieuw = huidig + (1.0 if stabiel else profiel.stap) * verschil
+    if profiel.max_stap > 0:
+        # Geen te grote sprongen: hooguit max_stap per bijsturing.
+        nieuw = huidig + max(-profiel.max_stap, min(profiel.max_stap, nieuw - huidig))
     if gewenst == 0 and abs(nieuw) < STOP_GRENS:
         return 0
     if 0 < abs(nieuw) < MIN_POWER:

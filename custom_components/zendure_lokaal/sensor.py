@@ -49,6 +49,7 @@ def _quality_attrs(c: ZendureCoordinator) -> dict[str, Any]:
         "reversals_per_minute": round(c.kwaliteit.omkeringen_per_minuut, 1),
         "average_deviation": round(c.kwaliteit.gemiddelde_afwijking),
         "control_speed": c.control_speed,
+        "meter_interval": round(c.meter_interval, 1),
     }
 
 

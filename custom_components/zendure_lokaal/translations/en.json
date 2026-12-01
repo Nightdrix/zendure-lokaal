@@ -144,7 +144,8 @@
           "calm": "Calm",
           "normal": "Normal (recommended)",
           "fast": "Fast",
-          "direct": "Direct (old behaviour)"
+          "direct": "Direct (old behaviour)",
+          "custom": "Custom (sliders)"
         }
       },
       "ac_mode": {
@@ -170,6 +171,21 @@
       },
       "manual_power": {
         "name": "Fixed power (+ discharge / − charge)"
+      },
+      "control_step": {
+        "name": "Control step"
+      },
+      "control_max_step": {
+        "name": "Maximum step"
+      },
+      "control_deadband": {
+        "name": "Dead zone"
+      },
+      "control_reaction_time": {
+        "name": "Battery reaction time"
+      },
+      "control_direction_pause": {
+        "name": "Pause when switching direction"
       }
     },
     "sensor": {
@@ -208,6 +224,9 @@
           },
           "control_speed": {
             "name": "Control speed"
+          },
+          "meter_interval": {
+            "name": "Meter refreshes every (s)"
           }
         }
       },

@@ -70,6 +70,22 @@ views:
           - type: tile
             entity: sensor.solarflow_3000_mix_ac_regelkwaliteit
             name: Regelkwaliteit
+          - type: entities
+            title: Regeling fijn afstellen
+            show_header_toggle: false
+            entities:
+              - entity: number.solarflow_3000_mix_ac_regelstap
+                name: Regelstap
+              - entity: number.solarflow_3000_mix_ac_maximale_stap
+                name: Maximale stap
+              - entity: number.solarflow_3000_mix_ac_dode_zone
+                name: Dode zone
+              - entity: number.solarflow_3000_mix_ac_reactietijd_batterij
+                name: Reactietijd batterij
+              - entity: number.solarflow_3000_mix_ac_pauze_bij_wisselen_laden_ontladen
+                name: Pauze bij wisselen
+            grid_options:
+              columns: 12
           - type: tile
             entity: sensor.solarflow_3000_mix_ac_status
             name: Status

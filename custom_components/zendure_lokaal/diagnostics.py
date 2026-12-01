@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 from typing import Any
 
 from homeassistant.components.diagnostics import async_redact_data
@@ -19,6 +20,9 @@ async def async_get_config_entry_diagnostics(hass: HomeAssistant, entry: Zendure
         "operation": coordinator.operation,
         "control_speed": coordinator.control_speed,
         "control_quality": coordinator.quality,
+        "control_profile": dataclasses.asdict(coordinator.profiel),
+        "meter_interval": coordinator.meter_interval,
+        "wait_time": coordinator.wachttijd,
         "reversals_per_minute": coordinator.kwaliteit.omkeringen_per_minuut,
         "average_deviation": coordinator.kwaliteit.gemiddelde_afwijking,
         "status": coordinator.status,
